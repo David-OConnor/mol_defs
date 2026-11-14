@@ -48,7 +48,7 @@ use dynamics::params::amber::{OL24_LIB, RNA_LIB};
 use lin_alg::f64::{Quaternion, Vec3, Y_VEC};
 use na_seq::{
     AminoAcid,
-    Element::*,
+    Element::Hydrogen,
     Nucleotide::{self, *},
 };
 
@@ -149,9 +149,6 @@ pub struct MoleculeNucleicAcid {
     /// for example, things like promoters, operators, RNA bind site, etc.
     /// todo: Use the same struct as PlasCAD, or similar?
     pub features: Vec<(String, (usize, usize))>,
-    //     pub common_name: String,
-    //     /// We use residues to denote headgroups and chains.
-    //     pub residues: Vec<Residue>,
 }
 
 fn atom_pos_from_name(atoms: &[Atom], name: &str) -> Vec3 {
@@ -192,386 +189,169 @@ fn find_base_plane_norm(template: &TemplateData) -> Vec3 {
     v1.cross(v2).to_normalized()
 }
 
-/// Aligns bases using a set of geometric transformations. Places them in the way A-T, and C-G bases
-/// are aligned  with H bonds. Returns the positions of the complementary base, with the alignment.
-///
-/// This positions relative to the or original base.
+/// Align the complementary nucleotide using the base pair's hydrogen bonds.
 fn align_bases(
     template: &TemplateData,
-    templ_comp: &TemplateData,
-    // nt of strand A.
     nt: Nucleotide,
-    na_type: NucleicAcidType,
     atoms_base: &[Atom],
-    plane_norm: Vec3,
+    atoms_comp: &mut [Atom],
     helix_angle: f64,
-) -> Vec<Vec3> {
-    let nt_comp = nt.complement();
+) {
+    let plane_aligner = Quaternion::from_unit_vecs(find_base_plane_norm(template), -Y_VEC);
+    let anchor = template.find_atom_by_name("N1").unwrap().posit;
+    rotate_atoms_about_point(atoms_comp, anchor, plane_aligner);
 
-    let (mut atoms_base_comp, _bonds_base_comp) = base_from_template(templ_comp, nt_comp, na_type);
-
-    // An arbitrary anchor.
-    // let n1 = template.find_atom_by_name("N1").unwrap();
-
-    // Position the bases relative to each other, based on the pairing.
-
-    // Rotate the complementary base plane onto the template base plane.
-    {
-        let plane_norm_compl = find_base_plane_norm(template);
-
-        // The negative sign here is important; otherwise the planes will be in the opposite
-        // direction relative to each other than they should be.
-        let plane_aligner = Quaternion::from_unit_vecs(plane_norm_compl, -plane_norm);
-
-        let n1_comp = templ_comp.find_atom_by_name("N1").unwrap(); // This anchor is arbitrary.
-        rotate_atoms_about_point(&mut atoms_base_comp, n1_comp.posit, plane_aligner);
+    let center = base_center_ref(atoms_base, nt);
+    let offset = center - base_center_ref(atoms_comp, nt.complement());
+    for atom in atoms_comp.iter_mut() {
+        atom.posit += offset;
     }
 
-    // Find these H-bond mid points, for one of the H bonds. Set their positions
-    // equal to each other.
-    let ctr_ref = base_center_ref(atoms_base, nt);
-    let ctr_ref_comp = base_center_ref(&atoms_base_comp, nt_comp);
-
-    // This shifts the (already plane-matched) complementary base so the H bonds are set up
-    // between the two *center* donor/acceptor pairs. Also handles the plane-shift maneuver
-    // along the helix axis.
-    let offset = ctr_ref - ctr_ref_comp;
-    for a in &mut atoms_base_comp {
-        a.posit += offset;
-    }
-
-    // Now, rotate around this common H bond center, along the plane, until the rest of the
-    // geometry lines up. (Most visibly noted by the 2 or 3 H bonds). This approach of choosing the rotation angle is inelegant, and
-    // is hard-coded to the template values.
-    let amt = match nt {
-        A => 25.,
-        T => -25.,
-        C => -25.,
-        G => 25.,
+    let angle = match nt {
+        A | G => 25.,
+        T | C => -25.,
     } * TAU
         / 32.
         + helix_angle;
-
-    let aligner = Quaternion::from_axis_angle(plane_norm, amt);
-    rotate_atoms_about_point(&mut atoms_base_comp, ctr_ref, aligner);
-
-    atoms_base_comp.iter().map(|a| a.posit).collect()
+    rotate_atoms_about_point(
+        atoms_comp,
+        center,
+        Quaternion::from_axis_angle(Y_VEC, angle),
+    );
 }
 
-/// Build a single or double strand of DNA or RNA. If double-stranded, use the
-/// base alignment geometry to define the helix shape.
-fn build_strands(
+fn build_rna(
     seq: &[Nucleotide],
-    na_type: NucleicAcidType,
     templates: &HashMap<String, TemplateData>,
     strands: Strands,
 ) -> io::Result<(Vec<Atom>, Vec<Bond>, Vec<Residue>)> {
-    let mut atoms_out = Vec::new();
-    let mut bonds_out = Vec::new();
-    let mut res_out = Vec::new();
+    let mut atoms = Vec::new();
+    let mut bonds = Vec::new();
+    let mut residues = Vec::new();
+    let mut complements = Vec::new();
 
-    let mut atom_sn_offset = 0;
-
-    let helix_axis = Y_VEC;
-
-    // We use these to create bonds between backbone segments of adjacent NTs. The o3' from
-    // the previous NT joins to the P of the next.
-    let mut prev_strand_a_o3p_sn = 0;
-    let mut _prev_strand_b_o3p_sn = 0;
-
-    for (i_nt, &nt) in seq.iter().enumerate() {
-        let is_first = i_nt == 0;
-        let is_last = i_nt + 1 == seq.len();
-
-        let mut res = Residue {
-            serial_number: i_nt as u32 + 1,
-            res_type: ResidueType::Other(format!("Nucleotide: {nt}")),
-            atom_sns: Vec::new(),
-            atoms: Vec::new(),
-            dihedral: None,
-            end: if is_first {
-                ResidueEnd::NTerminus
-            } else if is_last {
-                ResidueEnd::CTerminus
-            } else {
-                ResidueEnd::Internal
-            },
+    let load = |nt: Nucleotide, i| -> io::Result<_> {
+        let letter = if nt == T {
+            "U".to_owned()
+        } else {
+            nt.to_str_upper()
+        };
+        let suffix = match i {
+            _ if seq.len() == 1 => "N",
+            0 => "5",
+            _ if i + 1 == seq.len() => "3",
+            _ => "",
         };
 
-        let height_offset = RISE * i_nt as f64;
-        let mut helix_angle = TWIST * i_nt as f64;
+        let key = format!("{letter}{suffix}");
+        let template = templates
+            .get(&key)
+            .ok_or_else(|| io::Error::other(format!("Unable to find RNA template {key}")))?;
+        let atoms: Vec<_> = template.atoms.iter().map(Atom::from).collect();
 
-        // todo temp! Marking is_first false because I'm having a problem with geometry (in the template?)
-        // todo for the initial one rel to the others, helix rot is off.
-        // let template = find_template(nt, na_type, is_first, is_last, templates)?;
-        let template = find_template(nt, na_type, false, is_last, templates)?;
+        Ok((letter, template, atoms))
+    };
 
-        let (mut atoms_base, mut bonds_base) = base_from_template(template, nt, na_type);
-
-        // Update SN.
-        for atom in &mut atoms_base {
-            atom.serial_number += atom_sn_offset;
-            atom.residue = Some(res_out.len()); // Not -1; haven't added this residue yet.
+    let mut append = |letter: String,
+                      template: &TemplateData,
+                      mut nucleotide: Vec<Atom>,
+                      chain,
+                      i,
+                      previous_o3: &mut Option<usize>|
+     -> io::Result<()> {
+        let start = atoms.len();
+        let residue = residues.len();
+        let mut indices = HashMap::with_capacity(nucleotide.len());
+        for (i, atom) in nucleotide.iter_mut().enumerate() {
+            indices.insert(atom.serial_number, start + i);
+            atom.serial_number = (start + i) as u32 + 1;
+            atom.residue = Some(residue);
+            atom.chain = Some(chain);
         }
-        for bond in &mut bonds_base {
-            bond.atom_0_sn += atom_sn_offset;
-            bond.atom_1_sn += atom_sn_offset;
-        }
+        atoms.extend(nucleotide);
 
-        atom_sn_offset += atoms_base.len() as u32;
-
-        // Rotate the base atoms so their planes are aligned to the (arbitrarily-chosen) Y axis.
-        // For the A strand, as initially present in the template.
-        let plane_rotator = {
-            let plane_norm = find_base_plane_norm(template);
-            Quaternion::from_unit_vecs(plane_norm, helix_axis)
+        let mut add_bond = |a: usize, b: usize, kind| {
+            let mut bond = Bond::new_basic(atoms[a].serial_number, atoms[b].serial_number, kind);
+            bond.atom_0 = a;
+            bond.atom_1 = b;
+            bonds.push(bond);
         };
-
-        let pivot_plane_align = template.find_atom_by_name("N1").unwrap().posit;
-        rotate_atoms_about_point(&mut atoms_base, pivot_plane_align, plane_rotator);
-
-        // This is where we move the slide pivot to, and rotate around to position
-        // helically. Located along the helix axis, at the correct height for this nt.
-        // todo: This pivot is probably wrong. It should probably move around in a small
-        // todo circle.
-        // Move so that 1:  This base's plane is at the correct height. 2: Slide, along the plane axis,
-        // so the base atoms are centered on the helix axis.
-        let pivot_helix_rot = Vec3::new(0.0, height_offset, 0.0);
-        let central_shift_and_height_offset = {
-            let posit_to_align = base_center_ref(&atoms_base, nt);
-            pivot_helix_rot - posit_to_align
-        };
-
-        for atom in &mut atoms_base {
-            atom.posit += central_shift_and_height_offset;
-        }
-
-        if matches!(nt, T | C) {
-            // helix_angle += TAU / 2. // todo experimenting.
-            helix_angle += 10. * TAU / 16. // todo experimenting.
-        }
-
-        // Rotate, to form the helix, using the same pivot.
-        let helix_rot = Quaternion::from_axis_angle(helix_axis, helix_angle);
-
-        rotate_atoms_about_point(&mut atoms_base, pivot_helix_rot, helix_rot);
-
-        // Populate our all-NT atoms and bonds with those of the base from this NT.
-        for atom in &atoms_base {
-            atoms_out.push(atom.clone());
-            res.atoms.push(atoms_base.len() - 1);
-            res.atom_sns.push(atom.serial_number);
-        }
-        for bond in bonds_base {
-            bonds_out.push(bond);
-        }
-
-        // Position the opposite base.
-        if strands == Strands::Double {
-            let nt_comp = nt.complement();
-            // todo temp! Marking is_first false because I'm having a problem with geometry (in the template?)
-            // todo for the initial one rel to the others, helix rot is off.
-            let template_comp = find_template(nt_comp, na_type, false, is_last, templates)?;
-            // let template_comp = find_template(nt_comp, na_type, is_first, is_last, templates)?;
-
-            let (mut atoms_comp, mut bonds_comp) =
-                base_from_template(template_comp, nt_comp, na_type);
-
-            // The plane norm is now the Y vec; align the second strand to it.
-            // todo: You passing in `template` here is probably wrong, as you moved the positions!!
-            // todo: Come back to this after your SS bases are correct.
-            let posits_comp = align_bases(
-                template,
-                template_comp,
-                nt,
-                na_type,
-                &atoms_base,
-                helix_axis,
-                helix_angle,
+        for bond in &template.bonds {
+            add_bond(
+                indices[&bond.atom_0_sn],
+                indices[&bond.atom_1_sn],
+                bond.bond_type,
             );
-
-            let compl_sn_offset = 100_000; // todo for now.
-            let offset_sn = atom_sn_offset + compl_sn_offset;
-
-            for (i, atom) in atoms_comp.iter_mut().enumerate() {
-                atom.serial_number += offset_sn;
-                atom.posit = posits_comp[i];
-                atom.residue = Some(res_out.len())
-            }
-
-            for bond in &mut bonds_comp {
-                bond.atom_0_sn += offset_sn;
-                bond.atom_1_sn += offset_sn;
-            }
-
-            atom_sn_offset += atoms_comp.len() as u32;
-
-            // We'll update atom indices at the end, synchronizing them to SN.
-            for atom in atoms_comp {
-                res.atoms.push(atoms_base.len() - 1);
-                res.atom_sns.push(atom.serial_number);
-                atoms_out.push(atom);
-            }
-            for bond in bonds_comp {
-                bonds_out.push(bond);
-            }
         }
 
-        // Add the backbone. We perform, to start, the same transformations we do on the base:
-        // - Rotate using the plane aligner
-        // - Position using the [combined] height and base-centering offset
-        // - Rotate around the helix center.
-        // todo: There are faster ways to perform this filtering.
-        {
-            let bb_sn_offset = 10_000_000; // todo for now.
+        let index = |name| {
+            template
+                .find_atom_by_name(name)
+                .map(|a| indices[&a.serial_number])
+                .ok_or_else(|| io::Error::other(format!("Missing RNA atom {name}")))
+        };
+        if let Some(o3) = *previous_o3 {
+            add_bond(o3, index("P")?, BondType::Single);
+        }
+        *previous_o3 = Some(index("O3'")?);
 
-            let offset_sn = atom_sn_offset + bb_sn_offset;
+        let end = if i == 0 {
+            ResidueEnd::NTerminus
+        } else if i + 1 == seq.len() {
+            ResidueEnd::CTerminus
+        } else {
+            ResidueEnd::Internal
+        };
+        residues.push(Residue {
+            serial_number: residue as u32 + 1,
+            res_type: ResidueType::Other(letter),
+            atom_sns: atoms[start..].iter().map(|a| a.serial_number).collect(),
+            atoms: (start..atoms.len()).collect(),
+            dihedral: None,
+            end,
+        });
 
-            let (mut atoms_bb, mut bonds_bb) = backbone_from_template(template, nt, na_type);
-            // todo: Experimenting witih using the same backbone everywhere due to geometry mismatches with
-            // todo T and C.
-            // let template_a = find_template(A, na_type, false, is_last, templates)?;
-            // let (mut atoms_bb, mut bonds_bb) = backbone_from_template(template_a, A, na_type);
-            if strands == Strands::Double {
-                // let atoms_backbone_b = [];
-            }
+        Ok(())
+    };
 
-            for atom in &mut atoms_bb {
-                atom.serial_number += offset_sn;
-                atom.residue = Some(res_out.len());
-            }
-            atom_sn_offset += atoms_bb.len() as u32;
+    let mut previous_o3 = None;
+    for (i, &nt) in seq.iter().enumerate() {
+        let (letter, template, mut nucleotide) = load(nt, i)?;
+        let align = Quaternion::from_unit_vecs(find_base_plane_norm(template), Y_VEC);
+        let anchor = template.find_atom_by_name("N1").unwrap().posit;
+        rotate_atoms_about_point(&mut nucleotide, anchor, align);
 
-            for bond in &mut bonds_bb {
-                bond.atom_0_sn += offset_sn;
-                bond.atom_1_sn += offset_sn;
-            }
-
-            // // todo TS
-            // let plane_rotator_bb = {
-            //     let plane_norm = find_base_plane_norm(template);
-            //     Quaternion::from_unit_vecs(plane_norm, helix_axis)
-            // };
-
-            rotate_atoms_about_point(&mut atoms_bb, pivot_plane_align, plane_rotator);
-
-            for atom in &mut atoms_bb {
-                atom.posit += central_shift_and_height_offset;
-            }
-
-            // let helix_rot_bb = Quaternion::from_axis_angle(helix_axis, helix_angle);
-            rotate_atoms_about_point(&mut atoms_bb, pivot_helix_rot, helix_rot);
-
-            // Add the bond between the backbone and base.
-            let base_link_name = match nt {
-                A | G => "N9",
-                T | C => "N1",
-            };
-
-            let atom_base_linker = atoms_base
-                .iter()
-                .find(|a| a.type_in_res_general.as_deref().unwrap() == base_link_name)
-                .unwrap();
-
-            let atom_bb_linker = atoms_bb
-                .iter()
-                .find(|a| a.type_in_res_general.as_deref().unwrap() == "C1'")
-                .unwrap()
-                .clone();
-
-            bonds_out.push(Bond::new_basic(
-                atom_base_linker.serial_number,
-                atom_bb_linker.serial_number,
-                BondType::Single,
-            ));
-
-            // A rotation not present in our bases: Rotate around the linking bond, so
-            // the backbone segments line up with each other.
-            // We observe from the template that T and C must be rotated around the bond
-            // which joins them to the base. (I'm not sure why.
-
-            if matches!(nt, T | C) {
-                let bond_axis = (atom_base_linker.posit - atom_bb_linker.posit).to_normalized();
-                // let rot_link_bond = Quaternion::from_axis_angle(bond_axis, TAU / 2.);
-                let rot_link_bond = Quaternion::from_axis_angle(bond_axis, 8.0 * TAU / 16.);
-                rotate_atoms_about_point(&mut atoms_bb, atom_bb_linker.posit, rot_link_bond);
-            }
-
-            // todo: Second strand.
-            if strands == Strands::Double {}
-
-            // Add a bond connecting this strand's P to the previous strand's backbone O3'.
-            if !is_first {
-                let this_p_sn = atoms_bb
-                    .iter()
-                    .find(|a| a.element == Phosphorus)
-                    .unwrap()
-                    .serial_number;
-
-                bonds_out.push(Bond::new_basic(
-                    prev_strand_a_o3p_sn,
-                    this_p_sn,
-                    BondType::Single,
-                ));
-            }
-
-            // Mark the SN of this strand's O3', for the next one's P to bond to.
-            if !is_last {
-                prev_strand_a_o3p_sn = atoms_bb
-                    .iter()
-                    .find(|a| a.type_in_res_general.as_deref().unwrap() == "O3'")
-                    .unwrap()
-                    .serial_number;
-            }
-
-            // todo: You're missing the H (HO5') on O5' on the 5' backbone.
-            let mut skipped_sns_first = Vec::new();
-            for atom in atoms_bb {
-                let tir = atom.type_in_res_general.as_deref().unwrap();
-                // We're not using the 5' template due to a positional difference; instead, skip the atoms.
-                if is_first && (atom.element == Phosphorus || tir == "OP1" || tir == "OP2") {
-                    skipped_sns_first.push(atom.serial_number);
-                    continue;
-                }
-
-                res.atoms.push(atoms_base.len() - 1);
-                res.atom_sns.push(atom.serial_number);
-                atoms_out.push(atom);
-            }
-
-            for bond in bonds_bb {
-                if skipped_sns_first.contains(&bond.atom_0_sn)
-                    || skipped_sns_first.contains(&bond.atom_1_sn)
-                {
-                    continue;
-                }
-                bonds_out.push(bond);
-            }
+        let pivot = Vec3::new(0., RISE * i as f64, 0.);
+        let offset = pivot - base_center_ref(&nucleotide, nt);
+        for atom in &mut nucleotide {
+            atom.posit += offset;
         }
 
-        // Add a bond connecting each backbone to the next.
-        // todo
+        let mut angle = TWIST * i as f64;
+        if matches!(nt, T | C) {
+            angle += 10. * TAU / 16.;
+        }
+        rotate_atoms_about_point(
+            &mut nucleotide,
+            pivot,
+            Quaternion::from_axis_angle(Y_VEC, angle),
+        );
 
-        res_out.push(res);
+        if strands == Strands::Double {
+            let (name, template, mut complement) = load(nt.complement(), seq.len() - 1 - i)?;
+            align_bases(template, nt, &nucleotide, &mut complement, angle);
+            complements.push((name, template, complement));
+        }
+
+        append(letter, template, nucleotide, 0, i, &mut previous_o3)?;
     }
 
-    // Update all bond indices based on serial numbers.
-    for bond in &mut bonds_out {
-        let atom_0 = atoms_out
-            .iter()
-            .position(|a| a.serial_number == bond.atom_0_sn)
-            .unwrap();
-
-        let atom_1 = atoms_out
-            .iter()
-            .position(|a| a.serial_number == bond.atom_1_sn)
-            .unwrap();
-
-        bond.atom_0 = atom_0;
-        bond.atom_1 = atom_1;
+    previous_o3 = None;
+    for (i, (letter, template, nucleotide)) in complements.into_iter().rev().enumerate() {
+        append(letter, template, nucleotide, 1, i, &mut previous_o3)?;
     }
 
-    Ok((atoms_out, bonds_out, res_out))
+    Ok((atoms, bonds, residues))
 }
 
 impl MoleculeNucleicAcid {
@@ -581,7 +361,7 @@ impl MoleculeNucleicAcid {
     /// reverse complement, also in 5′→3′ order. A single strand has exactly the
     /// same coordinates as the first strand of the duplex.
     /// This is an idealized starting structure, not an equilibrated conformation.
-    /// RNA uses rigid-template placement.
+    /// RNA uses rigid-template placement on both strands.
     pub fn from_seq(
         seq: &[Nucleotide],
         na_type: NucleicAcidType,
@@ -596,7 +376,7 @@ impl MoleculeNucleicAcid {
 
         let (atoms, bonds, residues) = match na_type {
             NucleicAcidType::Dna => dna::build(seq, templates, strands)?,
-            NucleicAcidType::Rna => build_strands(seq, na_type, templates, strands)?,
+            NucleicAcidType::Rna => build_rna(seq, templates, strands)?,
         };
 
         let mut metadata = HashMap::new();
@@ -885,50 +665,4 @@ pub fn backbone_from_template(
     }
 
     (atoms, bonds)
-}
-
-/// Search our library, and choose the correct template for a given nucleic acid
-/// in the chain.
-fn find_template(
-    nt: Nucleotide,
-    na_type: NucleicAcidType,
-    is_first: bool,
-    is_last: bool,
-    templates: &HashMap<String, TemplateData>,
-) -> io::Result<&TemplateData> {
-    let mut nt_str = nt.to_str_upper();
-
-    // Note: We also have, for DNA, "neutral" templates that have an N suffix.
-    // We have many other templates for RNA. I'm not sure what they're for. Structural?
-    let ident = match na_type {
-        NucleicAcidType::Dna => {
-            if is_first && !is_last {
-                format!("D{nt_str}5")
-            } else if is_last && !is_first {
-                format!("D{nt_str}3")
-            } else {
-                format!("D{nt_str}")
-            }
-        }
-        NucleicAcidType::Rna => {
-            if nt_str == "T" {
-                nt_str = "U".to_string();
-            }
-
-            if is_first && !is_last {
-                format!("{nt_str}5")
-            } else if is_last && !is_first {
-                format!("{nt_str}3")
-            } else {
-                nt_str
-            }
-        }
-    };
-
-    match templates.get(&ident) {
-        Some(t) => Ok(t),
-        None => Err(io::Error::other(format!(
-            "Unable to find the template for ident {ident}"
-        ))),
-    }
 }
