@@ -672,6 +672,8 @@ pub struct Atom {
     pub serial_number: u32,
     pub posit: Vec3,
     pub element: Element,
+    /// Explicit valence from the input structure.
+    pub explicit_valence: Option<u8>,
     /// e.g. "HA", "C", "N", "HB3" etc.
     pub type_in_res: Option<AtomTypeInRes>,
     /// There are too many variants of this (with different numbers) to use an enum effectively
@@ -718,6 +720,7 @@ impl Atom {
             type_in_res_general: self.type_in_res_general.clone(),
             posit: self.posit,
             element: self.element,
+            explicit_valence: self.explicit_valence,
             partial_charge: self.partial_charge,
             force_field_type: self.force_field_type.clone(),
             hetero: self.hetero,
@@ -735,6 +738,7 @@ impl From<&AtomGeneric> for Atom {
             serial_number: atom.serial_number,
             posit: atom.posit,
             element: atom.element,
+            explicit_valence: atom.explicit_valence,
             type_in_res: atom.type_in_res.clone(),
             type_in_res_general: atom.type_in_res_general.clone(),
             role,

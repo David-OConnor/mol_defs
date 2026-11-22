@@ -1061,12 +1061,7 @@ fn bond_order_x2(i_atom: usize, bonds: &[Bond]) -> isize {
     result
 }
 
-/// How many more single bonds (in practice, Hydrogens) an atom can accept: its typical valence,
-/// less the bond order it already carries.
-///
-/// This assumes a neutral atom in its usual valence state. Charged centres -- an ammonium N, the
-/// terminal N of an azide, a carboxylate O -- don't follow it, so the molecule editor lets the
-/// user override the Hydrogen count directly rather than trying to infer a formal charge here.
+/// Remaining single bonds, using explicit valence when supplied and typical valence otherwise.
 pub fn bonds_avail(i_atom: usize, mol: &MoleculeCommon, el: Element) -> usize {
     use Element::*;
 
@@ -1074,6 +1069,10 @@ pub fn bonds_avail(i_atom: usize, mol: &MoleculeCommon, el: Element) -> usize {
     // Round up: a fused-ring carbon carrying three aromatic bonds (order 4.5) is full, not
     // short half a bond.
     let order = (order_x2 + 1) / 2;
+
+    if let Some(valence) = mol.atoms.get(i_atom).and_then(|atom| atom.explicit_valence) {
+        return (isize::from(valence) - order).max(0) as usize;
+    }
 
     let valence: isize = match el {
         Hydrogen => 1,

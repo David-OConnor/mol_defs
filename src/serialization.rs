@@ -74,6 +74,10 @@ impl Atom {
         res.push(atom_type_bytes.len() as u8);
         res.extend_from_slice(atom_type_bytes);
 
+        if let Some(valence) = self.explicit_valence {
+            res.push(valence);
+        }
+
         res
     }
 
@@ -108,6 +112,7 @@ impl Atom {
             posit: posit.into(),
             element,
             type_in_res_general,
+            explicit_valence: bytes.get(i + type_len).copied(),
             ..Default::default()
         })
     }
