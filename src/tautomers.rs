@@ -134,6 +134,7 @@ fn bond_order(b: &Bond) -> Option<u8> {
 }
 
 fn set_bond_order(b: &mut Bond, order: u8) {
+    b.non_integer_bond_order = None;
     b.bond_type = match order {
         1 => Single,
         2 => Double,

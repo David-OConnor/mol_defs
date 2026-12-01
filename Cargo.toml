@@ -24,8 +24,8 @@ exclude = [".gitignore"]
 lin_alg = { version = "1.4.3", features = ["encode"] }
 na_seq = "0.3.16"
 bio_apis = { version = "0.3.1", features = ["encode"] }
-bio_files = { version = "0.5.4", features = ["encode"] }
-dynamics = { version = "0.2.4", features = ["encode"] }
+bio_files = { version = "0.5.5", features = ["encode"] }
+dynamics = { version = "0.2.7", features = ["encode"] }
 
 bincode = "2.0.1"
 rayon = "1.12"  # Parallel execution on CPU using thread pools.
@@ -38,7 +38,7 @@ mcubes = "0.1.7"
 
 # Only for handing meshes to a render engine. A consumer that just needs the data structures
 # (e.g. ML inference) shouldn't have to pull in a GPU stack.
-graphics = { version = "0.6.7", features = ["app_utils"], optional = true }
+graphics = { version = "0.6.9", features = ["app_utils"], optional = true }
 
 # We use these when developing locally to reduce friction.
 [patch.crates-io]

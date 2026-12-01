@@ -115,6 +115,7 @@ impl MoleculePeptide {
                         if let Some(&index) = existing.get(&pair(i, j)) {
                             // Explicit bond order takes precedence over a distance guess.
                             self.common.bonds[index].bond_type = bond_type;
+                            self.common.bonds[index].non_integer_bond_order = None;
                         } else {
                             existing.insert(pair(i, j), self.common.bonds.len());
                             self.common.bonds.push(Bond {
@@ -123,6 +124,7 @@ impl MoleculePeptide {
                                 atom_1_sn: atom_1.serial_number,
                                 atom_0: i,
                                 atom_1: j,
+                                non_integer_bond_order: None,
                                 is_backbone: false,
                             });
                         }

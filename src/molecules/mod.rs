@@ -403,6 +403,10 @@ impl Display for AtomRole {
 #[derive(Debug, Clone)]
 pub struct Bond {
     pub bond_type: BondType,
+    /// For use only with `BondType::NonInteger`. For quantum chemistry-derived
+    /// non-integer bond orders. Must be `None` if of a different bond type,
+    /// and `Some` if `BondType::NonInteger`.
+    pub non_integer_bond_order: Option<f32>,
     pub atom_0_sn: u32,
     pub atom_1_sn: u32,
     /// Index
@@ -417,6 +421,7 @@ impl Bond {
     pub fn new_basic(atom_0_sn: u32, atom_1_sn: u32, bond_type: BondType) -> Self {
         Self {
             bond_type,
+            non_integer_bond_order: None,
             atom_0_sn,
             atom_1_sn,
             atom_0: 0,
@@ -425,9 +430,31 @@ impl Bond {
         }
     }
 
+    pub fn order(&self) -> f32 {
+        if self.bond_type == BondType::NonInteger {
+            return self.non_integer_bond_order.unwrap_or(1.);
+        }
+
+        self.bond_type.order()
+    }
+
+    /// Bond type for formats that only store discrete orders.
+    pub fn discrete_type(&self) -> BondType {
+        if self.bond_type != BondType::NonInteger {
+            return self.bond_type;
+        }
+
+        match self.order().round() as i32 {
+            2 => BondType::Double,
+            3 => BondType::Triple,
+            4.. => BondType::Quadruple,
+            _ => BondType::Single,
+        }
+    }
+
     pub fn to_generic(&self) -> BondGeneric {
         BondGeneric {
-            bond_type: self.bond_type,
+            bond_type: self.discrete_type(),
             atom_0_sn: self.atom_0_sn,
             atom_1_sn: self.atom_1_sn,
         }
@@ -465,6 +492,7 @@ impl Bond {
 
         Ok(Self {
             bond_type: bond.bond_type,
+            non_integer_bond_order: None,
             atom_0_sn: bond.atom_0_sn,
             atom_1_sn: bond.atom_1_sn,
             atom_0,
@@ -863,6 +891,7 @@ fn init_bonds_chains_res(
         })?;
         bonds.push(Bond {
             bond_type: bond.bond_type,
+            non_integer_bond_order: None,
             atom_0_sn: bond.atom_0_sn,
             atom_1_sn: bond.atom_1_sn,
             atom_0,

@@ -91,6 +91,7 @@ impl ComponentType {
             atom_1_sn: (j + 1) as u32,
             atom_0: i,
             atom_1: j,
+            non_integer_bond_order: None,
             is_backbone: false,
         };
 
@@ -592,6 +593,7 @@ impl MolComponents {
                 atom_1_sn: 0,
                 atom_0: a0,
                 atom_1: a1,
+                non_integer_bond_order: None,
                 is_backbone: false,
             });
         }

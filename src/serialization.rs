@@ -7,10 +7,11 @@
 //!   [17]     type_in_res_general length: u8
 //!   [18..]   type_in_res_general: UTF-8 bytes
 //
-//! Layout for Bond (fixed 9 bytes):
+//! Layout for Bond:
 //!   [0]      bond_type: u8
 //!   [1..5]   atom_0_sn: u32 LE
 //!   [5..9]   atom_1_sn: u32 LE
+//!   [9..13]  bond order: f32 LE, only for bond type 11
 //
 //! Layout for MoleculeSmall:
 //!   [0]      ident length: u8
@@ -18,7 +19,7 @@
 //!   [..]     atom_count: u16 LE
 //!   [..]     for each atom: atom_len: u16 LE, then atom_len bytes
 //!   [..]     bond_count: u16 LE
-//!   [..]     for each bond: 9 bytes (fixed)
+//!   [..]     for each bond: 9 or 13 bytes
 //
 //! The `idents` and `metadata` columns each get their own blob, serialized with bincode. They're
 //! stored separately from `mol_data`, so they can be loaded a-la-carte; screening doesn't need them.
@@ -119,9 +120,15 @@ impl Atom {
 }
 
 impl Bond {
-    pub fn to_bytes(&self) -> [u8; 9] {
-        let mut res = [0; 9];
-        res[0] = match self.bond_type {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut res = Vec::with_capacity(13);
+        self.write_bytes(&mut res);
+
+        res
+    }
+
+    fn write_bytes(&self, res: &mut Vec<u8>) {
+        res.push(match self.bond_type {
             BondType::Single => 0,
             BondType::Double => 1,
             BondType::Triple => 2,
@@ -133,13 +140,21 @@ impl Bond {
             BondType::Quadruple => 8,
             BondType::Delocalized => 9,
             BondType::PolymericLink => 10,
-        };
-        res[1..5].copy_from_slice(&self.atom_0_sn.to_le_bytes());
-        res[5..9].copy_from_slice(&self.atom_1_sn.to_le_bytes());
-        res
+            BondType::NonInteger => 11,
+        });
+        res.extend_from_slice(&self.atom_0_sn.to_le_bytes());
+        res.extend_from_slice(&self.atom_1_sn.to_le_bytes());
+        if self.bond_type == BondType::NonInteger {
+            res.extend_from_slice(&self.order().to_le_bytes());
+        }
     }
 
-    pub fn from_bytes(bytes: &[u8; 9]) -> io::Result<Self> {
+    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
+        let truncated = || io::Error::new(io::ErrorKind::UnexpectedEof, "Truncated bond");
+        if bytes.len() < 9 {
+            return Err(truncated());
+        }
+
         let bond_type = match bytes[0] {
             0 => BondType::Single,
             1 => BondType::Double,
@@ -152,6 +167,7 @@ impl Bond {
             8 => BondType::Quadruple,
             9 => BondType::Delocalized,
             10 => BondType::PolymericLink,
+            11 => BondType::NonInteger,
             b => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -161,8 +177,19 @@ impl Bond {
         };
         let atom_0_sn = u32::from_le_bytes(bytes[1..5].try_into().unwrap());
         let atom_1_sn = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
+        let non_integer_bond_order = if bond_type == BondType::NonInteger {
+            let value = f32::from_le_bytes(bytes.get(9..13).ok_or_else(truncated)?.try_into().unwrap());
+            if !value.is_finite() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid bond order"));
+            }
+            Some(value)
+        } else {
+            None
+        };
+
         Ok(Bond {
             bond_type,
+            non_integer_bond_order,
             atom_0_sn,
             atom_1_sn,
             atom_0: 0,
@@ -194,7 +221,7 @@ impl MoleculeSmall {
 
         res.extend_from_slice(&(self.common.bonds.len() as u16).to_le_bytes());
         for bond in &self.common.bonds {
-            res.extend_from_slice(&bond.to_bytes());
+            bond.write_bytes(&mut res);
         }
 
         res
@@ -225,7 +252,12 @@ impl MoleculeSmall {
 
         let mut bonds = Vec::with_capacity(bond_count);
         for _ in 0..bond_count {
-            let mut bond = Bond::from_bytes(bytes[i..i + 9].try_into().unwrap())?;
+            let mut bond = Bond::from_bytes(&bytes[i..])?;
+            i += if bond.bond_type == BondType::NonInteger {
+                13
+            } else {
+                9
+            };
             bond.atom_0 = atoms
                 .iter()
                 .position(|a| a.serial_number == bond.atom_0_sn)
@@ -235,7 +267,6 @@ impl MoleculeSmall {
                 .position(|a| a.serial_number == bond.atom_1_sn)
                 .unwrap_or(0);
             bonds.push(bond);
-            i += 9;
         }
 
         Ok(Self::new(ident, atoms, bonds, HashMap::new(), None))

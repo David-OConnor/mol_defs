@@ -779,6 +779,7 @@ fn add_bond(
         atom_1_sn: atoms[hi].serial_number,
         atom_0: lo,
         atom_1: hi,
+        non_integer_bond_order: None,
         is_backbone: false,
     });
     adj[a].push(b);

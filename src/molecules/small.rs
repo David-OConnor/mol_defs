@@ -654,6 +654,7 @@ impl MoleculeSmall {
                 atom_1_sn: *atom_1_sn,
                 atom_0: *atom_0,
                 atom_1: *atom_1,
+                non_integer_bond_order: bond.non_integer_bond_order,
                 is_backbone: false,
             })
         }
@@ -1201,6 +1202,7 @@ mod tests {
             atom_1_sn: 2,
             atom_0: 0,
             atom_1: 1,
+            non_integer_bond_order: None,
             is_backbone: false,
         }];
 

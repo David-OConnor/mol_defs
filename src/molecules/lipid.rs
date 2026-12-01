@@ -294,6 +294,7 @@ fn combine_head_tail(
         atom_1: t0_anchor + offset_t0,
         atom_1_sn: t0_c1_sn,
         bond_type: Single,
+        non_integer_bond_order: None,
         is_backbone: false,
     });
 
@@ -303,6 +304,7 @@ fn combine_head_tail(
         atom_1: t1_anchor + offset_t1,
         atom_1_sn: t1_c1_sn,
         bond_type: Single,
+        non_integer_bond_order: None,
         is_backbone: false,
     });
 
@@ -493,6 +495,7 @@ fn new_atom(serial_number: u32, posit: Vec3, element: Element) -> Atom {
 fn new_bond(bond_type: BondType, atom_0: usize, atom_1: usize) -> Bond {
     Bond {
         bond_type,
+        non_integer_bond_order: None,
         atom_0_sn: atom_0 as u32 + 1,
         atom_1_sn: atom_1 as u32 + 1,
         atom_0,

@@ -385,6 +385,7 @@ impl MoleculeCommon {
                 atom_1_sn,
                 atom_0,
                 atom_1,
+                non_integer_bond_order: None,
                 is_backbone: false,
             });
         }
@@ -793,6 +794,7 @@ impl MoleculeCommon {
             atom_1_sn: new_sn,
             atom_0: i_par,
             atom_1: i_new_atom,
+            non_integer_bond_order: None,
             is_backbone: false,
         });
 
@@ -1316,6 +1318,7 @@ mod tests {
                 atom_1_sn: atom_1 as u32 + 1,
                 atom_0,
                 atom_1,
+                non_integer_bond_order: None,
                 is_backbone: false,
             })
             .collect();

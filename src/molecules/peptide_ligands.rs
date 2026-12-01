@@ -31,11 +31,12 @@ const WATER_COMPS: [&str; 3] = ["HOH", "WAT", "DOD"];
 /// their IDs updated if required. The rest of what we remove with a ligand describes its
 /// relationship to the protein around it (connections, binding sites, validation), so we only
 /// restore that when the ligand is returned unmoved to the protein it came from.
-const INSTANCE_CATS: [&str; 5] = [
+const INSTANCE_CATS: [&str; 6] = [
     "_atom_site",
     "_struct_asym",
     "_pdbx_nonpoly_scheme",
     "_pdbx_branch_scheme",
+    "_pdbx_poly_seq_scheme",
     "_pdbx_entity_instance_feature",
 ];
 
@@ -81,6 +82,9 @@ pub struct LigandCifOrigin {
     /// Its entity and chemical component descriptions. Removed from the file along with it if
     /// nothing else used them; copied otherwise.
     descriptions: Vec<CifRows>,
+    /// The `_atom_site.id` each of the ligand's atoms came from, by index. Matches atoms to their
+    /// rows when names repeat, e.g. across a DNA chain's residues.
+    atom_ids: Vec<u32>,
 }
 
 /// A ligand's location in an mmCIF file.
@@ -92,6 +96,8 @@ struct HetInstance {
     comp_ids: Vec<String>,
     /// (auth_asym_id, auth_seq_id, auth_comp_id)
     auth: Vec<(String, String, String)>,
+    /// A non-protein polymer chain, e.g. DNA: all residues in the asym, and its sequence records.
+    whole_asym: bool,
 }
 
 fn invalid(msg: impl Into<String>) -> io::Error {
@@ -147,6 +153,22 @@ fn col_values<'a>(doc: &'a CifDoc, cat: &str, tag: &str) -> Vec<&'a str> {
     };
 
     cat.rows().iter().map(|r| r.get(c)).collect()
+}
+
+/// `_atom_site.id` of each atom in an asym.
+fn asym_atom_ids(doc: &CifDoc, asym: &str) -> HashSet<u32> {
+    let Some(site) = doc.category("_atom_site") else {
+        return HashSet::new();
+    };
+    let (Some(c_id), Some(c_asym)) = (site.col("id"), site.col("label_asym_id")) else {
+        return HashSet::new();
+    };
+
+    site.rows()
+        .iter()
+        .filter(|r| r.get(c_asym) == asym)
+        .filter_map(|r| r.get(c_id).parse().ok())
+        .collect()
 }
 
 /// Build a row from a function of lowercase tag names; values it doesn't supply are `?`.
@@ -376,6 +398,9 @@ impl RefCols {
             if row.get(c_asym) != inst.label_asym_id {
                 continue;
             }
+            if inst.whole_asym {
+                return true;
+            }
 
             // `None` if the column is absent, or the value unknown.
             let comp_match = c_comp.map(|c| row.get(c)).filter(|v| !wild(v)).map(|v| {
@@ -473,14 +498,43 @@ fn find_instance(
         )));
     };
 
+    // A polymer residue is also described by the polymer's sequence. A non-protein polymer chain,
+    // e.g. DNA, goes whole, with those records. Removing a protein residue would leave a gap.
+    let entity = c_entity
+        .and_then(|c| {
+            site.rows()
+                .iter()
+                .find(|r| r.get(c_asym) == asym)
+                .map(|r| r.get(c))
+        })
+        .filter(|e| !wild(e));
+    let polymer = col_values(doc, "_pdbx_poly_seq_scheme", "asym_id").contains(&asym)
+        || entity.is_some_and(|e| col_values(doc, "_entity_poly", "entity_id").contains(&e));
+    let whole_asym = polymer && !wild(seq);
+
+    if whole_asym
+        && site.rows().iter().any(|r| {
+            r.get(c_asym) == asym
+                && matches!(
+                    ResidueType::from_str(r.get(c_comp)),
+                    ResidueType::AminoAcid(_)
+                )
+        })
+    {
+        return Err(invalid(format!(
+            "{res_name} is part of a protein chain, so can't be removed as a ligand"
+        )));
+    }
+
     let mut result = HetInstance {
         label_asym_id: asym.to_owned(),
         label_seq_id: seq.to_owned(),
+        whole_asym,
         ..Default::default()
     };
 
     for row in site.rows() {
-        if row.get(c_asym) != asym || row.get(c_seq) != seq {
+        if row.get(c_asym) != asym || (!whole_asym && row.get(c_seq) != seq) {
             continue;
         }
 
@@ -511,20 +565,6 @@ fn find_instance(
 
     if result.comp_ids.iter().all(|c| is_water(c)) {
         return Err(invalid("This is water, not a ligand"));
-    }
-
-    // A polymer residue is also described by the polymer's sequence; removing its atoms alone
-    // would leave that inconsistent.
-    let polymer = col_values(doc, "_pdbx_poly_seq_scheme", "asym_id").contains(&asym)
-        || result
-            .entity_id
-            .as_ref()
-            .is_some_and(|e| col_values(doc, "_entity_poly", "entity_id").contains(&e.as_str()));
-    if polymer && !wild(seq) {
-        return Err(invalid(format!(
-            "{} is part of a polymer chain, so can't be removed as a ligand",
-            result.comp_ids.join(", ")
-        )));
     }
 
     Ok(result)
@@ -658,6 +698,7 @@ fn remove_instance(doc: &mut CifDoc, inst: &HetInstance, source_ident: &str) -> 
         assemblies,
         removed,
         descriptions,
+        atom_ids: Vec::new(),
     }
 }
 
@@ -1411,10 +1452,16 @@ fn attach_to_doc(doc: &mut CifDoc, inp: &AttachInput) -> io::Result<AttachOutput
         }
     };
 
+    // A detached polymer chain, e.g. DNA, took its author chain with it.
+    let polymer_chain = origin.is_some_and(|o| {
+        o.removed
+            .iter()
+            .any(|r| r.category.eq_ignore_ascii_case("_pdbx_poly_seq_scheme"))
+    });
     ids.new_auth_asym = origin
         .and_then(|o| o.auth_ids.first())
         .map(|a| a.0.clone())
-        .filter(|a| max_auth_seq.contains_key(a))
+        .filter(|a| max_auth_seq.contains_key(a) || polymer_chain)
         .or_else(|| nearest.as_ref().map(|n| n.1.clone()))
         .unwrap_or_else(|| ids.new_asym.clone());
 
@@ -1474,6 +1521,17 @@ fn attach_to_doc(doc: &mut CifDoc, inp: &AttachInput) -> io::Result<AttachOutput
         _ => None,
     };
     let o_id = tag_col(o_tags, "id");
+    let o_seq = tag_col(o_tags, "label_seq_id");
+
+    // The row each atom came from, if we know, and the ligand's atoms are as they were.
+    let atom_ids = origin
+        .map(|o| &o.atom_ids)
+        .filter(|ids| ids.len() == atoms.len());
+    let origin_row = |i: usize| -> Option<usize> {
+        let id = atom_ids?.get(i)?.to_string();
+        let c = o_id?;
+        o_rows.iter().position(|(_, r)| r.get(c) == id)
+    };
 
     let mut next_id = used_ids.iter().max().copied().unwrap_or(0) + 1;
     let mut alloc_id = |preferred: Option<u32>| -> u32 {
@@ -1502,11 +1560,22 @@ fn attach_to_doc(doc: &mut CifDoc, inp: &AttachInput) -> io::Result<AttachOutput
         let name = &inp.names[i];
         let posit = inp.posits[i];
 
-        let matches: Vec<usize> = match o_name {
-            Some(c) => (0..o_rows.len())
+        // Its row and alternate conformations: rows of the same name, in the same residue.
+        let matches: Vec<usize> = match (o_name, origin_row(i)) {
+            (Some(c), Some(k)) => {
+                let (name, seq) = (o_rows[k].1.get(c), o_seq.map(|s| o_rows[k].1.get(s)));
+                (0..o_rows.len())
+                    .filter(|j| {
+                        !matched.contains(j)
+                            && o_rows[*j].1.get(c) == name
+                            && o_seq.map(|s| o_rows[*j].1.get(s)) == seq
+                    })
+                    .collect()
+            }
+            (Some(c), None) => (0..o_rows.len())
                 .filter(|k| !matched.contains(k) && o_rows[*k].1.get(c) == name.as_str())
                 .collect(),
-            None => Vec::new(),
+            _ => Vec::new(),
         };
 
         if let (Some(&first), Some(cols)) = (matches.first(), o_cartn) {
@@ -1712,8 +1781,10 @@ fn attach_to_doc(doc: &mut CifDoc, inp: &AttachInput) -> io::Result<AttachOutput
             }));
         }
 
+        // Restored polymers (e.g. a detached DNA chain) aren't non-polymers.
         if doc.category("_pdbx_entity_nonpoly").is_some()
             && !has_row(doc, "_pdbx_entity_nonpoly", "entity_id")
+            && !has_row(doc, "_entity_poly", "entity_id")
         {
             let cat = doc.category_mut("_pdbx_entity_nonpoly").unwrap();
             let tags = cat.tags().to_vec();
@@ -1945,9 +2016,9 @@ impl MoleculePeptide {
             .collect()
     }
 
-    /// Remove a ligand (or other hetero residue) from this protein, and from its source mmCIF,
-    /// along with the records describing it. Returns those records, if there's an mmCIF.
-    pub fn remove_het_residue(&mut self, res_i: usize) -> io::Result<Option<LigandCifOrigin>> {
+    /// The residues that removing `res_i` takes with it, ascending: all of a non-protein polymer
+    /// chain's (e.g. DNA), or just it. With the mmCIF, and the instance there, if there's one.
+    fn het_removal(&self, res_i: usize) -> io::Result<(Vec<usize>, Option<(CifDoc, HetInstance)>)> {
         if !self.is_ligand_res(res_i) {
             return Err(invalid(
                 "This residue isn't a ligand or other hetero group, so can't be removed",
@@ -1955,39 +2026,75 @@ impl MoleculePeptide {
         }
         let res = &self.residues[res_i];
 
-        // Edit the mmCIF first, so if that fails, we've changed nothing.
-        let cif = match &self.source_cif {
-            Some(text) => {
-                let mut doc = CifDoc::new(text)?;
+        let Some(text) = &self.source_cif else {
+            return Ok((vec![res_i], None));
+        };
+        let doc = CifDoc::new(text)?;
 
-                let sns: HashSet<u32> = res
-                    .atoms
-                    .iter()
-                    .map(|&i| self.common.atoms[i].serial_number)
-                    .collect();
-                let chain_id = res
-                    .atoms
-                    .first()
-                    .and_then(|&i| self.common.atoms[i].chain)
-                    .and_then(|c| self.chains.get(c))
-                    .map(|c| c.id.clone());
+        let sns: HashSet<u32> = res
+            .atoms
+            .iter()
+            .map(|&i| self.common.atoms[i].serial_number)
+            .collect();
+        let chain_id = res
+            .atoms
+            .first()
+            .and_then(|&i| self.common.atoms[i].chain)
+            .and_then(|c| self.chains.get(c))
+            .map(|c| c.id.clone());
 
-                let inst =
-                    find_instance(&doc, &sns, chain_id.as_deref(), &res.res_type.to_string())?;
-                let origin = remove_instance(&mut doc, &inst, &self.common.ident);
+        let inst = find_instance(&doc, &sns, chain_id.as_deref(), &res.res_type.to_string())?;
 
-                Some((origin, doc))
-            }
-            None => None,
+        let group = if inst.whole_asym {
+            let ids = asym_atom_ids(&doc, &inst.label_asym_id);
+            (0..self.residues.len())
+                .filter(|&i| {
+                    i == res_i || self.residues[i].atom_sns.iter().any(|sn| ids.contains(sn))
+                })
+                .collect()
+        } else {
+            vec![res_i]
         };
 
-        self.remove_residue_in_place(res_i);
+        Ok((group, Some((doc, inst))))
+    }
 
-        Ok(cif.map(|(origin, doc)| {
+    /// Remove a ligand (or other hetero residue) from this protein, and from its source mmCIF,
+    /// along with the records describing it. Takes the rest of its chain if it's part of a
+    /// non-protein polymer, e.g. DNA; see [`Self::het_group`]. Returns those records, if there's
+    /// an mmCIF.
+    pub fn remove_het_residue(&mut self, res_i: usize) -> io::Result<Option<LigandCifOrigin>> {
+        // Find it in the mmCIF first, so if that fails, we've changed nothing.
+        let (group, cif) = self.het_removal(res_i)?;
+
+        Ok(self.remove_het_group(&group, cif))
+    }
+
+    /// The residues [`Self::remove_het_residue`] takes along with `res_i`, ascending.
+    pub fn het_group(&self, res_i: usize) -> io::Result<Vec<usize>> {
+        Ok(self.het_removal(res_i)?.0)
+    }
+
+    fn remove_het_group(
+        &mut self,
+        group: &[usize],
+        cif: Option<(CifDoc, HetInstance)>,
+    ) -> Option<LigandCifOrigin> {
+        let cif = cif.map(|(mut doc, inst)| {
+            let origin = remove_instance(&mut doc, &inst, &self.common.ident);
+            (origin, doc)
+        });
+
+        // Descending, so earlier indices stay valid.
+        for &res_i in group.iter().rev() {
+            self.remove_residue_in_place(res_i);
+        }
+
+        cif.map(|(origin, doc)| {
             sync_metadata(&mut self.common.metadata, &doc);
             self.source_cif = Some(doc.to_text());
             origin
-        }))
+        })
     }
 
     /// Remove a ligand (or other hetero residue) from this protein and its mmCIF, and return it as
@@ -1998,17 +2105,20 @@ impl MoleculePeptide {
     }
 
     /// Detach the entire residue, optionally discarding all but its largest bonded component
-    /// from the returned ligand. Component size is ranked by heavy-atom count.
+    /// from the returned ligand. Component size is ranked by heavy-atom count. A non-protein
+    /// polymer chain, e.g. DNA, detaches whole, as one molecule.
     pub fn detach_het_residue_with_fragments(
         &mut self,
         res_i: usize,
         include_disconnected: bool,
     ) -> io::Result<MoleculeSmall> {
-        let mut res = self
-            .residues
-            .get(res_i)
-            .cloned()
-            .ok_or_else(|| invalid("Residue index out of range"))?;
+        let (group, cif) = self.het_removal(res_i)?;
+
+        let mut res = self.residues[res_i].clone();
+        res.atoms = group
+            .iter()
+            .flat_map(|&i| self.residues[i].atoms.iter().copied())
+            .collect();
 
         if !include_disconnected {
             res.atoms = self.common.largest_connected_component(&res.atoms);
@@ -2033,7 +2143,14 @@ impl MoleculePeptide {
             result.common.atom_posits[lig_i] = posit;
         }
 
-        result.cif_origin = self.remove_het_residue(res_i)?;
+        let atom_ids = res
+            .atoms
+            .iter()
+            .map(|&i| self.common.atoms[i].serial_number)
+            .collect();
+        result.cif_origin = self
+            .remove_het_group(&group, cif)
+            .map(|o| LigandCifOrigin { atom_ids, ..o });
 
         Ok(result)
     }
@@ -2363,6 +2480,7 @@ impl MoleculePeptide {
                 atom_1_sn: sns[a1],
                 atom_0: offset + a0,
                 atom_1: offset + a1,
+                non_integer_bond_order: None,
                 is_backbone: false,
             });
         }
