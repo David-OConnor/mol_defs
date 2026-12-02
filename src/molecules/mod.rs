@@ -721,7 +721,7 @@ pub struct Atom {
     pub hetero: bool,
     /// For docking.
     pub occupancy: Option<f32>,
-    /// Elementary charge. (Charge of a proton)
+    /// Unit: Elementary charge. (Charge of a proton)
     pub partial_charge: Option<f32>,
     pub alt_conformation_id: Option<String>,
 }

@@ -7,13 +7,16 @@ use std::{
     cmp::Reverse,
     collections::HashMap,
     f64::consts::PI,
+    fmt::{Display, Formatter},
     io,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use bio_files::BondType;
-use dynamics::{find_planar_posit, find_tetra_posit_final, find_tetra_posits};
+use dynamics::{
+    find_planar_posit, find_tetra_posit_final, find_tetra_posits, params::PartialCharges,
+};
 use lin_alg::f64::{Quaternion, Vec3};
 use na_seq::{Element, Element::Hydrogen};
 
@@ -46,6 +49,39 @@ impl MolVisibility {
             Self::Dimmed => Self::Hidden,
             Self::Hidden => Self::Visible,
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PartialChargeType {
+    Amber,
+    Charmm,
+    Opls,
+    /// From xTB
+    GfnFF,
+    /// From xTB
+    Gfn2,
+    /// E.g. assigned by quantum chemistry software
+    Mulliken,
+    /// E.g. assigned by quantum chemistry software
+    Lowdin,
+    Other,
+}
+
+impl Display for PartialChargeType {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let r = match self {
+            Self::Amber => "Amber",
+            Self::Charmm => "CHARMM",
+            Self::Opls => "OPLS",
+            Self::GfnFF => "GFN-FF",
+            Self::Gfn2 => "GFN2",
+            Self::Mulliken => "Mulliken",
+            Self::Lowdin => "Löwdin",
+            Self::Other => "Other",
+        };
+
+        write!(f, "{r}")
     }
 }
 
@@ -89,6 +125,9 @@ pub struct MoleculeCommon {
     /// 3D conformer. Set once on load from `posits_are_2d`, so the UI needn't reassess it; cleared
     /// by `make_3d`.
     pub is_2d: bool,
+    /// This should correspond to the charges present in the atoms, and likely
+    /// (But not necessarily) correspond to their force field types (names).
+    pub partial_charge_type: Option<PartialChargeType>,
 }
 
 impl Default for MoleculeCommon {
@@ -110,6 +149,7 @@ impl Default for MoleculeCommon {
             copy_for_md: None,
             next_atom_sn: 1,
             is_2d: false,
+            partial_charge_type: None,
             // md_snapshot_range: None,
         }
     }

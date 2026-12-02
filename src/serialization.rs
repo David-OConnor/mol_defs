@@ -178,9 +178,13 @@ impl Bond {
         let atom_0_sn = u32::from_le_bytes(bytes[1..5].try_into().unwrap());
         let atom_1_sn = u32::from_le_bytes(bytes[5..9].try_into().unwrap());
         let non_integer_bond_order = if bond_type == BondType::NonInteger {
-            let value = f32::from_le_bytes(bytes.get(9..13).ok_or_else(truncated)?.try_into().unwrap());
+            let value =
+                f32::from_le_bytes(bytes.get(9..13).ok_or_else(truncated)?.try_into().unwrap());
             if !value.is_finite() {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid bond order"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid bond order",
+                ));
             }
             Some(value)
         } else {

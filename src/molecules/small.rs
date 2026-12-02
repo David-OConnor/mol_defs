@@ -26,7 +26,7 @@ use crate::{
     molecules::{
         Atom, Bond, Chain, MolGeneric, MolGenericRef, MolIdent, MolIdentType,
         PHARMACOPHORE_POCKET_ATOMS_KEY, Residue,
-        common::MoleculeCommon,
+        common::{MoleculeCommon, PartialChargeType},
         conformers::{Conformer, characterize_conformations},
         peptide_ligands::LigandCifOrigin,
         pocket::Pocket,
@@ -1024,6 +1024,8 @@ impl MoleculeSmall {
             atom.force_field_type = Some(name);
             atom.partial_charge = Some(charge);
         }
+        self.common.partial_charge_type = Some(PartialChargeType::Amber);
+
         if let Some(parameters) = parameters {
             specific.insert(self.common.ident.clone(), parameters);
             self.frcmod_loaded = true;
