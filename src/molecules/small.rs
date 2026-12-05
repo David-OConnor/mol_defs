@@ -24,8 +24,8 @@ use na_seq::Element;
 use crate::{
     mol_components::MolComponents,
     molecules::{
-        Atom, Bond, Chain, MolGeneric, MolGenericRef, MolIdent, MolIdentType,
-        PHARMACOPHORE_POCKET_ATOMS_KEY, Residue,
+        Atom, Bond, Chain, MolGeneric, MolGenericRef, MolIdent, MolIdentType, NAME_KEY,
+        NOTES_KEY_SDF, PHARMACOPHORE_POCKET_ATOMS_KEY, Residue,
         common::{MoleculeCommon, PartialChargeType},
         conformers::{Conformer, characterize_conformations},
         peptide_ligands::LigandCifOrigin,
@@ -357,6 +357,8 @@ impl TryFrom<Mol2> for MoleculeSmall {
         )?;
 
         res.common.metadata.remove(PHARMACOPHORE_POCKET_ATOMS_KEY);
+        res.common.take_name(NAME_KEY);
+        res.common.notes = m.comment.unwrap_or_default();
 
         Ok(res)
     }
@@ -382,6 +384,13 @@ impl TryFrom<Sdf> for MoleculeSmall {
             &res.common.atoms,
             &res.common.ident,
         )?;
+
+        res.common.take_name(NAME_KEY);
+        res.common.notes = res
+            .common
+            .metadata
+            .remove(NOTES_KEY_SDF)
+            .unwrap_or_default();
 
         Ok(res)
     }
@@ -456,6 +465,9 @@ impl MoleculeSmall {
     fn metadata_with_ids_pocket(&self) -> HashMap<String, String> {
         let mut res = self.common.metadata.clone();
         res.remove(MD_KEY_SAFETY_DATA);
+        if let Some(name) = &self.common.name {
+            res.insert(NAME_KEY.to_owned(), name.clone());
+        }
         if let Some(data) = &self.safety_data
             && let Ok(json) = serde_json::to_string(data)
         {
@@ -548,9 +560,14 @@ impl MoleculeSmall {
             (a, b)
         };
 
+        let mut metadata = self.metadata_with_ids_pocket();
+        if !self.common.notes.trim().is_empty() {
+            metadata.insert(NOTES_KEY_SDF.to_owned(), self.common.notes.clone());
+        }
+
         Sdf {
             ident: self.common.ident.clone(),
-            metadata: self.metadata_with_ids_pocket(),
+            metadata,
             atoms,
             bonds,
             chains: Vec::new(),
@@ -573,7 +590,7 @@ impl MoleculeSmall {
             charge_type: ChargeType::None,
             pharmacophore_features: pharmacophore_to_biofiles(&self.pharmacophore)
                 .unwrap_or_default(),
-            comment: None,
+            comment: (!self.common.notes.trim().is_empty()).then(|| self.common.notes.clone()),
         }
     }
 

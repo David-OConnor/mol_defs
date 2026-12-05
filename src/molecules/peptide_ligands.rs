@@ -1873,8 +1873,10 @@ fn attach_to_doc(doc: &mut CifDoc, inp: &AttachInput) -> io::Result<AttachOutput
     Ok(AttachOutput {
         atoms: atoms_out,
         label_asym_id: ids.new_asym,
+        // As the mmCIF parser numbers non-polymers.
         label_seq: origin
             .and_then(|o| o.label_seq_id.parse().ok())
+            .or_else(|| auth_seq.parse().ok())
             .unwrap_or(0),
         comp_id: comp,
     })
@@ -2492,6 +2494,7 @@ impl MoleculePeptide {
             atoms: indices.clone(),
             dihedral: None,
             end: ResidueEnd::Hetero,
+            active_site: false,
         });
 
         let chain = &mut self.chains[chain_i];

@@ -51,6 +51,17 @@ pub const POCKET_METADATA_VAL: &str = "true";
 // in a pharmacophore-type small molecule's pocket
 pub const PHARMACOPHORE_POCKET_ATOMS_KEY: &str = "pharmacophore_pocket_atoms";
 
+/// SDF has no standard data item for comments.
+pub const NOTES_KEY_SDF: &str = "notes";
+/// The PDBx item for free-text remarks on a structure.
+pub const NOTES_KEY_MMCIF: &str = "_struct.pdbx_details";
+
+/// `MoleculeCommon::name`, as an SDF data item and Mol2 metadata. Not the title lines: those hold
+/// `ident`, which force-field parameters are keyed by.
+pub const NAME_KEY: &str = "name";
+/// PDBx has no such item; `_struct.title` describes the structure.
+pub const NAME_KEY_MMCIF: &str = "_molchanica.name";
+
 /// A trait-based molecule; it can stand in for any of the specific types,
 /// for shared operations. E.g. on atoms, bonds etc.
 // todo: Not, or barely used currently. We currently use MolGenricRef for the most part.
@@ -546,6 +557,11 @@ pub struct Residue {
     pub atoms: Vec<usize>, // Atom index
     pub dihedral: Option<Dihedral>,
     pub end: ResidueEnd,
+    /// If true, indicates this is part of an active site, e.g. for an enzymatic reaction
+    /// or otherwise. This may be used, for example, to visualize this residue using explicit atoms
+    /// (ball + sticks or sticks), even if the rest of the molecule is rendered using a Ribbon view,
+    /// or hidden.
+    pub active_site: bool,
 }
 
 impl Residue {
@@ -582,6 +598,7 @@ impl Residue {
             atoms,
             dihedral: None,
             end: res.end,
+            active_site: false,
         })
     }
 }
@@ -931,6 +948,7 @@ fn init_bonds_chains_res(
             atoms: atom_indices?,
             dihedral: None,
             end: res.end,
+            active_site: false,
         };
 
         if len_matches {

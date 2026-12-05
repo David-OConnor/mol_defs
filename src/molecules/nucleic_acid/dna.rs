@@ -183,6 +183,7 @@ pub(super) fn build(
                     .collect(),
                 atoms: (start..atoms.len()).collect(),
                 dihedral: None,
+                active_site: false,
                 end: if j == 0 {
                     ResidueEnd::NTerminus
                 } else if j + 1 == seq.len() {

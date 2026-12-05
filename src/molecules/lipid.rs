@@ -332,6 +332,7 @@ fn combine_head_tail(
                 .collect(),
             atoms: (0..head_len).collect(),
             dihedral: None,
+            active_site: false,
             end: ResidueEnd::Internal, // N/A
         });
         head.residues.push(Residue {
@@ -343,6 +344,7 @@ fn combine_head_tail(
                 .collect(),
             atoms: (head_len..offset_t1).collect(),
             dihedral: None,
+            active_site: false,
             end: ResidueEnd::Internal,
         });
         head.residues.push(Residue {
@@ -354,6 +356,7 @@ fn combine_head_tail(
                 .collect(),
             atoms: (offset_t1..total_len).collect(),
             dihedral: None,
+            active_site: false,
             end: ResidueEnd::Internal,
         });
 

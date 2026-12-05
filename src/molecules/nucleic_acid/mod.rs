@@ -309,6 +309,7 @@ fn build_rna(
             atoms: (start..atoms.len()).collect(),
             dihedral: None,
             end,
+            active_site: false,
         });
 
         Ok(())

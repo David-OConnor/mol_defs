@@ -93,6 +93,9 @@ pub struct MoleculeCommon {
     pub ident: String,
     /// A user settable name which defaults to None.
     pub name: Option<String>,
+    /// User-written; empty by default. Saved as `@<TRIPOS>COMMENT` in Mol2, `NOTES_KEY_MMCIF` in
+    /// mmCIF, and the `NOTES_KEY_SDF` data item in SDF.
+    pub notes: String,
     pub atoms: Vec<Atom>,
     pub bonds: Vec<Bond>,
     /// A fast lookup for finding atoms, by index, covalently bonded to each atom.
@@ -136,6 +139,7 @@ impl Default for MoleculeCommon {
         Self {
             ident: String::new(),
             name: None,
+            notes: String::new(),
             metadata: HashMap::new(),
             atoms: Vec::new(),
             bonds: Vec::new(),
@@ -686,6 +690,13 @@ impl MoleculeCommon {
         "smiles-",
         "built-in-",
     ];
+
+    /// Move a name a file stored in `metadata` under `key` to `name`.
+    pub fn take_name(&mut self, key: &str) {
+        if let Some(name) = self.metadata.remove(key).filter(|n| !n.trim().is_empty()) {
+            self.name = Some(name);
+        }
+    }
 
     /// Uses the custom name when set. Otherwise combines `ident` with the PubChem title,
     /// when available, and a distinct filename. The title or filename can provide a more

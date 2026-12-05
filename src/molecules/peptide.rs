@@ -26,7 +26,8 @@ use crate::{
     bond_inference::create_hydrogen_bonds_single_mol,
     molecules,
     molecules::{
-        Atom, AtomRole, Bond, Chain, HydrogenBond, PeptideIdent, Residue, common::MoleculeCommon,
+        Atom, AtomRole, Bond, Chain, HydrogenBond, NAME_KEY_MMCIF, NOTES_KEY_MMCIF, PeptideIdent,
+        Residue, common::MoleculeCommon,
     },
     reflection::{DensityPt, DensityRect, ReflectionsData},
 };
@@ -455,6 +456,12 @@ impl MoleculePeptide {
         );
 
         result.idents = idents;
+        result.common.take_name(NAME_KEY_MMCIF);
+        result.common.notes = result
+            .common
+            .metadata
+            .remove(NOTES_KEY_MMCIF)
+            .unwrap_or_default();
         result.experimental_method = m.experimental_method;
         result.secondary_structure = m.secondary_structure.clone();
 
