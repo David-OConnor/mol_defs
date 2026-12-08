@@ -24,8 +24,9 @@ use na_seq::Element;
 use crate::{
     mol_components::MolComponents,
     molecules::{
-        Atom, Bond, Chain, MolGeneric, MolGenericRef, MolIdent, MolIdentType, NAME_KEY,
-        NOTES_KEY_SDF, PHARMACOPHORE_POCKET_ATOMS_KEY, Residue,
+        Atom, BOND_ORDERS_KEY, Bond, Chain, MolGeneric, MolGenericRef, MolIdent, MolIdentType,
+        NAME_KEY, NOTES_KEY_SDF, PHARMACOPHORE_POCKET_ATOMS_KEY, Residue,
+        bond_orders_from_metadata, bond_orders_to_metadata,
         common::{MoleculeCommon, PartialChargeType},
         conformers::{Conformer, characterize_conformations},
         peptide_ligands::LigandCifOrigin,
@@ -338,16 +339,19 @@ impl TryFrom<Mol2> for MoleculeSmall {
     fn try_from(m: Mol2) -> Result<Self, Self::Error> {
         let atoms: Vec<_> = m.atoms.iter().map(|a| a.into()).collect();
 
-        let bonds: Vec<Bond> = m
+        let mut bonds: Vec<Bond> = m
             .bonds
             .iter()
             .map(|b| Bond::from_generic(b, &atoms))
             .collect::<Result<_, _>>()?;
 
+        let mut metadata = m.metadata.clone();
+        bond_orders_from_metadata(&mut bonds, &mut metadata);
+
         // Note: We don't compute bonds here; we assume they're included in the molecule format.
         // Handle path after; not supported by TryFrom.
 
-        let mut res = Self::new(m.ident, atoms, bonds, m.metadata.clone(), None);
+        let mut res = Self::new(m.ident, atoms, bonds, metadata, None);
 
         res.pharmacophore = pharmacophore_from_biofiles(
             &m.pharmacophore_features,
@@ -369,14 +373,17 @@ impl TryFrom<Sdf> for MoleculeSmall {
     fn try_from(m: Sdf) -> Result<Self, Self::Error> {
         let atoms: Vec<_> = m.atoms.iter().map(|a| a.into()).collect();
 
-        let bonds: Vec<Bond> = m
+        let mut bonds: Vec<Bond> = m
             .bonds
             .iter()
             .map(|b| Bond::from_generic(b, &atoms))
             .collect::<Result<_, _>>()?;
 
+        let mut metadata = m.metadata.clone();
+        bond_orders_from_metadata(&mut bonds, &mut metadata);
+
         // Handle path and state-specific items after; not supported by TryFrom.
-        let mut res = Self::new(m.ident, atoms, bonds, m.metadata.clone(), None);
+        let mut res = Self::new(m.ident, atoms, bonds, metadata, None);
 
         res.pharmacophore = pharmacophore_from_biofiles(
             &m.pharmacophore_features,
@@ -465,6 +472,8 @@ impl MoleculeSmall {
     fn metadata_with_ids_pocket(&self) -> HashMap<String, String> {
         let mut res = self.common.metadata.clone();
         res.remove(MD_KEY_SAFETY_DATA);
+        // Set from the bonds when saving.
+        res.remove(BOND_ORDERS_KEY);
         if let Some(name) = &self.common.name {
             res.insert(NAME_KEY.to_owned(), name.clone());
         }
@@ -542,7 +551,7 @@ impl MoleculeSmall {
     pub fn to_sdf(&self) -> Sdf {
         // SDF doesn't support explicit atom SNs; they use order. This reassignment makes sure
         // the bond atom assignments aren't lost in this process.
-        let (atoms, bonds) = {
+        let (atoms, bonds, bond_orders) = {
             let mut common_reassigned = self.common.clone();
             common_reassigned.reassign_sns();
 
@@ -557,12 +566,15 @@ impl MoleculeSmall {
                 .map(|b| b.to_generic())
                 .collect();
 
-            (a, b)
+            (a, b, bond_orders_to_metadata(&common_reassigned.bonds))
         };
 
         let mut metadata = self.metadata_with_ids_pocket();
         if !self.common.notes.trim().is_empty() {
             metadata.insert(NOTES_KEY_SDF.to_owned(), self.common.notes.clone());
+        }
+        if let Some(v) = bond_orders {
+            metadata.insert(BOND_ORDERS_KEY.to_owned(), v);
         }
 
         Sdf {
@@ -581,11 +593,16 @@ impl MoleculeSmall {
         let atoms = self.common.atoms.iter().map(|a| a.to_generic()).collect();
         let bonds = self.common.bonds.iter().map(|b| b.to_generic()).collect();
 
+        let mut metadata = self.metadata_with_ids_pocket();
+        if let Some(v) = bond_orders_to_metadata(&self.common.bonds) {
+            metadata.insert(BOND_ORDERS_KEY.to_owned(), v);
+        }
+
         Mol2 {
             ident: self.common.ident.clone(),
             atoms,
             bonds,
-            metadata: self.metadata_with_ids_pocket(),
+            metadata,
             mol_type: MolType::Small,
             charge_type: ChargeType::None,
             pharmacophore_features: pharmacophore_to_biofiles(&self.pharmacophore)

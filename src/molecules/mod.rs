@@ -62,6 +62,10 @@ pub const NAME_KEY: &str = "name";
 /// PDBx has no such item; `_struct.title` describes the structure.
 pub const NAME_KEY_MMCIF: &str = "_molchanica.name";
 
+/// Non-integer bond orders, as SDF and Mol2 metadata: one `sn_0 sn_1 order` line per bond. The
+/// file's bond types hold the rounded orders, for other programs.
+pub const BOND_ORDERS_KEY: &str = "non_integer_bond_orders";
+
 /// A trait-based molecule; it can stand in for any of the specific types,
 /// for shared operations. E.g. on atoms, bonds etc.
 // todo: Not, or barely used currently. We currently use MolGenricRef for the most part.
@@ -510,6 +514,61 @@ impl Bond {
             atom_1,
             is_backbone: false,
         })
+    }
+}
+
+/// `BOND_ORDERS_KEY`'s value; `None` if no bond is non-integer. Bond SNs must match the file's.
+pub fn bond_orders_to_metadata(bonds: &[Bond]) -> Option<String> {
+    let lines: Vec<_> = bonds
+        .iter()
+        .filter(|b| b.bond_type == BondType::NonInteger)
+        .filter_map(|b| {
+            let order = b.non_integer_bond_order?;
+            Some(format!("{} {} {order}", b.atom_0_sn, b.atom_1_sn))
+        })
+        .collect();
+
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Restore non-integer bond orders from `BOND_ORDERS_KEY`, and remove it. Bonds are matched by
+/// atom SNs. An order is skipped if the file's bond type isn't its rounded value, e.g. if another
+/// program changed the bond.
+pub fn bond_orders_from_metadata(bonds: &mut [Bond], metadata: &mut HashMap<String, String>) {
+    let Some(text) = metadata.remove(BOND_ORDERS_KEY) else {
+        return;
+    };
+
+    let pair = |a: u32, b: u32| (a.min(b), a.max(b));
+
+    let mut orders = HashMap::new();
+    for line in text.lines() {
+        let cols: Vec<_> = line.split_whitespace().collect();
+        if let [sn_0, sn_1, order] = cols[..]
+            && let (Ok(sn_0), Ok(sn_1), Ok(order)) = (
+                sn_0.parse::<u32>(),
+                sn_1.parse::<u32>(),
+                order.parse::<f32>(),
+            )
+            && order.is_finite()
+        {
+            orders.insert(pair(sn_0, sn_1), order);
+        }
+    }
+
+    for bond in bonds {
+        let Some(&order) = orders.get(&pair(bond.atom_0_sn, bond.atom_1_sn)) else {
+            continue;
+        };
+
+        let restored = Bond {
+            bond_type: BondType::NonInteger,
+            non_integer_bond_order: Some(order),
+            ..bond.clone()
+        };
+        if restored.discrete_type() == bond.bond_type {
+            *bond = restored;
+        }
     }
 }
 
