@@ -66,6 +66,8 @@ pub enum PartialChargeType {
     /// E.g. assigned by quantum chemistry software
     Lowdin,
     Other,
+    /// From ORCA's SURFF force field.
+    Surff,
 }
 
 impl Display for PartialChargeType {
@@ -79,6 +81,7 @@ impl Display for PartialChargeType {
             Self::Mulliken => "Mulliken",
             Self::Lowdin => "Löwdin",
             Self::Other => "Other",
+            Self::Surff => "SURFF",
         };
 
         write!(f, "{r}")

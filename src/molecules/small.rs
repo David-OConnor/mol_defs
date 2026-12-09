@@ -36,7 +36,7 @@ use crate::{
     screening::pharmacophore::{Pharmacophore, PharmacophoreFeature},
 };
 
-/// A molecule representing a small organic molecule. Omits mol-generic fields.
+/// A small organic molecule. (In some contexts, called a ligand)
 #[derive(Debug, Default, Clone)]
 pub struct MoleculeSmall {
     pub common: MoleculeCommon,
@@ -59,6 +59,45 @@ pub struct MoleculeSmall {
     /// Set if this was detached from a protein's mmCIF: the records describing it there, for
     /// restoring when re-attaching it.
     pub cif_origin: Option<LigandCifOrigin>,
+}
+
+/// A specific conformation (Set of atom positions) associated with a `MoleculeSmallTopology`
+#[derive(Debug, Default, Clone)]
+pub struct MoleculeTopologyConformation {
+    pub bonds: Vec<Bond>,
+    /// A fast lookup for finding atoms, by index, covalently bonded to each atom.
+    pub adjacency_list: Vec<Vec<usize>>,
+    pub atom_posits: Vec<Vec3>,
+}
+
+/// A small organic molecule without defined atom positions. TBD if bonds and hydrogens are mutable.
+/// This can be used to represent multiple conformations of a molecule, or the general topology without
+/// a conformation.
+///
+/// todo: Currently WIP, and with much overlap with MoleculeSmall, and MoleculeCommon
+#[derive(Debug, Default, Clone)]
+pub struct MoleculeSmallTopology {
+    pub atoms: Vec<Element>,
+    pub conformations: Vec<MoleculeTopologyConformation>,
+    /// A user settable name which defaults to None.
+    pub name: Option<String>,
+    /// User-written; empty by default. Saved as `@<TRIPOS>COMMENT` in Mol2, `NOTES_KEY_MMCIF` in
+    /// mmCIF, and the `NOTES_KEY_SDF` data item in SDF.
+    pub notes: String,
+    pub idents: Vec<MolIdent>,
+    /// FF type and partial charge on all atoms. Quick lookup flag.
+    pub ff_params_loaded: bool,
+    /// E.g., overrides for dihedral angles (part of the *bonded* dynamics calculation) for this
+    /// specific molecule, as provided by Amber. Quick lookup flag.
+    pub frcmod_loaded: bool,
+    /// E.g. loaded proteins from Pubchem.
+    pub associated_structures: Vec<ProteinStructure>,
+    /// Reported compound GHS hazards. None means not loaded or unavailable, not safe.
+    /// Persisted as optional SDF/Mol2 metadata, independently of the structure format.
+    pub safety_data: Option<SafetyData>,
+    pub pharmacophore: Pharmacophore,
+    pub therapeutic_props: Option<TherapeuticProperties>,
+    pub components: Option<MolComponents>,
 }
 
 /// Metadata keys used to persist molecule identifiers in formats that have no dedicated place for

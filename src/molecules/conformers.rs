@@ -161,7 +161,7 @@ pub struct GlobalConformationMetrics {
     pub mean_centroid_drift: f32,
 }
 
-/// Attempt 0: Anchor to a molecule. These conormations map, for each atom,
+/// Attempt 0: Anchor to a molecule. These conformations map, for each atom,
 /// the likely positions this atom can take. These positions are relative to the initial
 /// positions of the molecule: `atoms[i].posit`: Not `atom_posits[i]`, as the former is a
 /// more stable baseline.
