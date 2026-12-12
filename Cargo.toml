@@ -46,7 +46,7 @@ graphics = { version = "0.6.9", features = ["app_utils"], optional = true }
 #lin_alg = { path = "../../lin_alg" }
 #na_seq = { path = "../na_seq" }
 #bio_apis = { path = "../bio_apis" }
-#bio_files = { path = "../bio_files" }
+bio_files = { path = "../bio_files" }
 #dynamics = { path = "../dynamics" }
 
 

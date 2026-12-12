@@ -15,7 +15,8 @@ use bio_apis::{
     pubchem::{ProteinStructure, SafetyData, StructureSearchNamespace, properties},
 };
 use bio_files::{
-    ChargeType, Mol2, MolType, Pdbqt, PharmacophoreFeatureGeneric, Sdf, Xyz, create_bonds,
+    ChargeType, Mol2, Mol2ConformerSet, MolType, Pdbqt, PharmacophoreFeatureGeneric, Sdf, Xyz,
+    create_bonds,
     md_params::{ForceFieldParams, ForceFieldParamsVec},
 };
 use lin_alg::f64::Vec3;
@@ -61,43 +62,294 @@ pub struct MoleculeSmall {
     pub cif_origin: Option<LigandCifOrigin>,
 }
 
-/// A specific conformation (Set of atom positions) associated with a `MoleculeSmallTopology`
-#[derive(Debug, Default, Clone)]
-pub struct MoleculeTopologyConformation {
-    pub bonds: Vec<Bond>,
-    /// A fast lookup for finding atoms, by index, covalently bonded to each atom.
-    pub adjacency_list: Vec<Vec<usize>>,
-    pub atom_posits: Vec<Vec3>,
+#[derive(Debug, Clone, Copy)]
+enum ConformerSite {
+    Heavy(usize),
+    Hydrogen,
 }
 
-/// A small organic molecule without defined atom positions. TBD if bonds and hydrogens are mutable.
-/// This can be used to represent multiple conformations of a molecule, or the general topology without
-/// a conformation.
-///
-/// todo: Currently WIP, and with much overlap with MoleculeSmall, and MoleculeCommon
-#[derive(Debug, Default, Clone)]
+/// A pose in original atom order. Heavy sites refer to the topology's element table.
+#[derive(Debug, Clone)]
+pub struct MoleculeTopologyConformer {
+    pub name: String,
+    /// Overrides compound identifiers for a distinct protonation state.
+    idents: Option<Vec<MolIdent>>,
+    ident: String,
+    notes: String,
+    atoms: Vec<Atom<ConformerSite>>,
+    bonds: Vec<Bond>,
+    metadata: HashMap<String, String>,
+    partial_charge_type: Option<PartialChargeType>,
+    ff_params_loaded: bool,
+    frcmod_loaded: bool,
+    pharmacophore: Pharmacophore,
+    cif_origin: Option<LigandCifOrigin>,
+}
+
+/// Ordered heavy elements shared by poses with independent geometry, hydrogens and bonding.
+#[derive(Debug, Clone)]
 pub struct MoleculeSmallTopology {
-    pub atoms: Vec<Element>,
-    pub conformations: Vec<MoleculeTopologyConformation>,
-    /// A user settable name which defaults to None.
+    heavy_atoms: Vec<Element>,
+    conformers: Vec<MoleculeTopologyConformer>,
     pub name: Option<String>,
-    /// User-written; empty by default. Saved as `@<TRIPOS>COMMENT` in Mol2, `NOTES_KEY_MMCIF` in
-    /// mmCIF, and the `NOTES_KEY_SDF` data item in SDF.
     pub notes: String,
     pub idents: Vec<MolIdent>,
-    /// FF type and partial charge on all atoms. Quick lookup flag.
-    pub ff_params_loaded: bool,
-    /// E.g., overrides for dihedral angles (part of the *bonded* dynamics calculation) for this
-    /// specific molecule, as provided by Amber. Quick lookup flag.
-    pub frcmod_loaded: bool,
-    /// E.g. loaded proteins from Pubchem.
     pub associated_structures: Vec<ProteinStructure>,
-    /// Reported compound GHS hazards. None means not loaded or unavailable, not safe.
-    /// Persisted as optional SDF/Mol2 metadata, independently of the structure format.
     pub safety_data: Option<SafetyData>,
-    pub pharmacophore: Pharmacophore,
     pub therapeutic_props: Option<TherapeuticProperties>,
-    pub components: Option<MolComponents>,
+}
+
+fn invalid_conformer(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+impl MoleculeSmallTopology {
+    pub fn new(heavy_atoms: Vec<Element>) -> io::Result<Self> {
+        if heavy_atoms.is_empty() || heavy_atoms.contains(&Element::Hydrogen) {
+            return Err(invalid_conformer(
+                "A topology requires a nonempty list of heavy elements",
+            ));
+        }
+
+        Ok(Self {
+            heavy_atoms,
+            conformers: Vec::new(),
+            name: None,
+            notes: String::new(),
+            idents: Vec::new(),
+            associated_structures: Vec::new(),
+            safety_data: None,
+            therapeutic_props: None,
+        })
+    }
+
+    pub fn from_molecule(mol: &MoleculeSmall) -> io::Result<Self> {
+        let heavy_atoms: Vec<_> = mol
+            .common
+            .atoms
+            .iter()
+            .map(|a| a.element)
+            .filter(|&el| el != Element::Hydrogen)
+            .collect();
+        let mut set = Self {
+            name: Some(mol.common.name(Some(&mol.idents)).into_owned()),
+            notes: mol.common.notes.clone(),
+            idents: mol.idents.clone(),
+            associated_structures: mol.associated_structures.clone(),
+            safety_data: mol.safety_data.clone(),
+            therapeutic_props: mol.therapeutic_props.clone(),
+            ..Self::new(heavy_atoms)?
+        };
+        set.add_conformer(mol)?;
+
+        Ok(set)
+    }
+
+    pub fn heavy_atoms(&self) -> &[Element] {
+        &self.heavy_atoms
+    }
+
+    pub fn conformers(&self) -> &[MoleculeTopologyConformer] {
+        &self.conformers
+    }
+
+    pub fn conformer_name_mut(&mut self, i: usize) -> Option<&mut String> {
+        self.conformers.get_mut(i).map(|c| &mut c.name)
+    }
+
+    /// Capture world coordinates without changing atom indices or serial numbers.
+    pub fn add_conformer(&mut self, mol: &MoleculeSmall) -> io::Result<usize> {
+        let common = &mol.common;
+        let heavy = common
+            .atoms
+            .iter()
+            .map(|a| a.element)
+            .filter(|&el| el != Element::Hydrogen);
+        if heavy.ne(self.heavy_atoms.iter().copied()) {
+            return Err(invalid_conformer(
+                "Conformers must have the same heavy elements in the same order",
+            ));
+        }
+        if common.atoms.len() != common.atom_posits.len() {
+            return Err(invalid_conformer("Missing conformer coordinates"));
+        }
+
+        let mut serials = HashSet::new();
+        let mut atoms = Vec::with_capacity(common.atoms.len());
+        let mut heavy_i = 0;
+        for (atom, &posit) in common.atoms.iter().zip(&common.atom_posits) {
+            if !serials.insert(atom.serial_number)
+                || atom.serial_number == u32::MAX
+                || ![posit.x, posit.y, posit.z].iter().all(|p| p.is_finite())
+                || atom.partial_charge.is_some_and(|q| !q.is_finite())
+            {
+                return Err(invalid_conformer("Invalid conformer atom"));
+            }
+
+            let site = if atom.element == Element::Hydrogen {
+                ConformerSite::Hydrogen
+            } else {
+                heavy_i += 1;
+                ConformerSite::Heavy(heavy_i - 1)
+            };
+            let mut atom = atom.clone().with_element(site);
+            atom.posit = posit;
+            atoms.push(atom);
+        }
+        for bond in &common.bonds {
+            if bond.atom_0 == bond.atom_1
+                || atoms.get(bond.atom_0).map(|a| a.serial_number) != Some(bond.atom_0_sn)
+                || atoms.get(bond.atom_1).map(|a| a.serial_number) != Some(bond.atom_1_sn)
+            {
+                return Err(invalid_conformer("Invalid conformer bond endpoints"));
+            }
+        }
+
+        let index = self.conformers.len();
+        self.conformers.push(MoleculeTopologyConformer {
+            name: common.name(Some(&mol.idents)).into_owned(),
+            idents: (mol.idents != self.idents).then(|| mol.idents.clone()),
+            ident: common.ident.clone(),
+            notes: common.notes.clone(),
+            atoms,
+            bonds: common.bonds.clone(),
+            metadata: common.metadata.clone(),
+            partial_charge_type: common.partial_charge_type,
+            ff_params_loaded: mol.ff_params_loaded,
+            frcmod_loaded: mol.frcmod_loaded,
+            pharmacophore: mol.pharmacophore.clone(),
+            cif_origin: mol.cif_origin.clone(),
+        });
+
+        Ok(index)
+    }
+
+    pub fn remove_conformer(&mut self, index: usize) -> io::Result<()> {
+        if index >= self.conformers.len() {
+            return Err(invalid_conformer("Unknown conformer"));
+        }
+
+        self.conformers.remove(index);
+
+        Ok(())
+    }
+
+    /// Make an independent ligand with this pose's world coordinates.
+    pub fn to_molecule(&self, index: usize) -> io::Result<MoleculeSmall> {
+        let pose = self
+            .conformers
+            .get(index)
+            .ok_or_else(|| invalid_conformer("Unknown conformer"))?;
+        let atoms = pose
+            .atoms
+            .iter()
+            .cloned()
+            .map(|atom| {
+                let element = match atom.element {
+                    ConformerSite::Heavy(i) => self.heavy_atoms[i],
+                    ConformerSite::Hydrogen => Element::Hydrogen,
+                };
+
+                atom.with_element(element)
+            })
+            .collect();
+
+        let mut common = MoleculeCommon::new(
+            pose.ident.clone(),
+            atoms,
+            pose.bonds.clone(),
+            pose.metadata.clone(),
+            None,
+        );
+        common.name = Some(pose.name.clone());
+        common.notes = pose.notes.clone();
+        common.partial_charge_type = pose.partial_charge_type;
+        common.is_2d = common.posits_are_2d();
+        common.update_next_sn();
+
+        Ok(MoleculeSmall {
+            common,
+            idents: pose.idents.as_ref().unwrap_or(&self.idents).clone(),
+            ff_params_loaded: pose.ff_params_loaded,
+            frcmod_loaded: pose.frcmod_loaded,
+            associated_structures: self.associated_structures.clone(),
+            safety_data: self.safety_data.clone(),
+            pharmacophore: pose.pharmacophore.clone(),
+            therapeutic_props: self.therapeutic_props.clone(),
+            cif_origin: pose.cif_origin.clone(),
+            ..Default::default()
+        })
+    }
+
+    pub fn to_mol2_set(&self) -> io::Result<Mol2ConformerSet> {
+        let mut conformers = Vec::with_capacity(self.conformers.len());
+        for i in 0..self.conformers.len() {
+            let mol = self.to_molecule(i)?;
+            let mut record = mol.to_mol2();
+            if let Some(kind) = mol.common.partial_charge_type {
+                record.charge_type = ChargeType::Other(kind.to_string());
+            }
+            conformers.push(record);
+        }
+
+        let shared = MoleculeSmall {
+            idents: self.idents.clone(),
+            safety_data: self.safety_data.clone(),
+            ..Default::default()
+        };
+
+        Ok(Mol2ConformerSet {
+            heavy_atoms: self.heavy_atoms.clone(),
+            metadata: shared.metadata_with_ids_pocket(),
+            name: self.name.clone(),
+            notes: self.notes.clone(),
+            conformers,
+        })
+    }
+}
+
+impl TryFrom<Mol2ConformerSet> for MoleculeSmallTopology {
+    type Error = io::Error;
+
+    fn try_from(file: Mol2ConformerSet) -> io::Result<Self> {
+        fn molecule(record: Mol2) -> io::Result<MoleculeSmall> {
+            use PartialChargeType::*;
+
+            let charge = record.charge_type.to_string();
+            let mut mol = MoleculeSmall::try_from(record)?;
+            mol.common.partial_charge_type = [
+                Amber, Charmm, Opls, GfnFF, Gfn2, Mulliken, Lowdin, Other, Surff,
+            ]
+            .into_iter()
+            .find(|t| t.to_string().eq_ignore_ascii_case(&charge));
+            if charge == ChargeType::Amber.to_string() {
+                mol.common.partial_charge_type = Some(Amber);
+            }
+            mol.ff_params_loaded = mol
+                .common
+                .atoms
+                .iter()
+                .all(|a| a.force_field_type.is_some() && a.partial_charge.is_some());
+
+            Ok(mol)
+        }
+
+        file.validate()?;
+        let mut set = Self::new(file.heavy_atoms)?;
+        set.idents = idents_from_metadata("", &file.metadata);
+        set.safety_data = file
+            .metadata
+            .get(MD_KEY_SAFETY_DATA)
+            .map(|s| serde_json::from_str(s))
+            .transpose()?;
+        for record in file.conformers {
+            set.add_conformer(&molecule(record)?)?;
+        }
+        set.name = file.name;
+        set.notes = file.notes;
+
+        Ok(set)
+    }
 }
 
 /// Metadata keys used to persist molecule identifiers in formats that have no dedicated place for

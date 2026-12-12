@@ -772,10 +772,10 @@ impl Display for Residue {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Atom {
+pub struct Atom<E = Element> {
     pub serial_number: u32,
     pub posit: Vec3,
-    pub element: Element,
+    pub element: E,
     /// Explicit valence from the input structure.
     pub explicit_valence: Option<u8>,
     /// e.g. "HA", "C", "N", "HB3" etc.
@@ -800,6 +800,27 @@ pub struct Atom {
     /// Unit: Elementary charge. (Charge of a proton)
     pub partial_charge: Option<f32>,
     pub alt_conformation_id: Option<String>,
+}
+
+impl<E> Atom<E> {
+    fn with_element<T>(self, element: T) -> Atom<T> {
+        Atom {
+            element,
+            serial_number: self.serial_number,
+            posit: self.posit,
+            explicit_valence: self.explicit_valence,
+            type_in_res: self.type_in_res,
+            type_in_res_general: self.type_in_res_general,
+            force_field_type: self.force_field_type,
+            role: self.role,
+            residue: self.residue,
+            chain: self.chain,
+            hetero: self.hetero,
+            occupancy: self.occupancy,
+            partial_charge: self.partial_charge,
+            alt_conformation_id: self.alt_conformation_id,
+        }
+    }
 }
 
 impl Atom {
@@ -828,7 +849,8 @@ impl Atom {
             partial_charge: self.partial_charge,
             force_field_type: self.force_field_type.clone(),
             hetero: self.hetero,
-            ..Default::default()
+            occupancy: self.occupancy,
+            alt_conformation_id: self.alt_conformation_id.clone(),
         }
     }
 }
@@ -849,6 +871,7 @@ impl From<&AtomGeneric> for Atom {
             partial_charge: atom.partial_charge,
             force_field_type: atom.force_field_type.clone(),
             hetero: atom.hetero,
+            occupancy: atom.occupancy,
             alt_conformation_id: atom.alt_conformation_id.clone(),
             ..Default::default()
         }

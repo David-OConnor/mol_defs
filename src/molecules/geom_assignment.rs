@@ -1,6 +1,4 @@
-//! Code for setting molecule geometry based on atoms and bonds. Can be used
-//! to set initial geometry (e.g. from after loading from SMILES), or for correctly
-//! freeform geometry from the molecule editor.
+//! Sets initial molecule geometry from atoms and bonds, e.g. after loading from SMILES.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -84,99 +82,6 @@ impl MoleculeCommon {
                 .fold(component_x, f64::max);
             component_x = max_x + 5.;
         }
-
-        self.reset_posits();
-    }
-
-    /// Geometry cleanup for the editor.
-    ///
-    /// Less aggressive than `assign_posits`: existing positions are kept whenever
-    /// the local geometry is physically reasonable.  An atom is considered "floating"
-    /// (needs re-placement) when a majority of its bonds are outside
-    /// `[0.6 × expected, 1.5 × expected]`.  Floating atoms are re-placed via BFS
-    /// from the anchored atoms that surround them.
-    ///
-    /// Typical trigger: the user dragged one atom in the editor, leaving that atom
-    /// far from its neighbours while everything else is fine.
-    ///
-    /// Falls back to a full `assign_posits` when no atom can serve as an anchor
-    /// (e.g. all atoms freshly added without positions).
-    pub fn cleanup_geometry(&mut self) {
-        let n = self.atoms.len();
-        if n == 0 {
-            return;
-        }
-
-        // Acceptable bond-length window, as a fraction of the estimated ideal.
-        // Tighter than a pure fallback-to-assign_posits call: bonds within ±40-50%
-        // of expected are kept; anything further out is flagged as wrong.
-        const LO: f64 = 0.6; // shorter than 60 % of expected → clearly too close
-        const HI: f64 = 1.5; // longer  than 150 % of expected → clearly stretched
-
-        // Build per-atom anchor flags.
-        //
-        // An atom is *anchored* (kept in place) when at least half of its bonds
-        // are within [LO, HI] × expected.  The "half" threshold is generous enough
-        // to keep a correctly-placed atom that happens to have one bad bond (e.g.
-        // its neighbour was dragged), while still marking an atom whose *majority*
-        // of bonds are wrong as floating.
-        //
-        // Isolated atoms (no bonds) are always anchored — there is no geometric
-        // evidence to move them.
-        let anchored: Vec<bool> = (0..n)
-            .map(|i| {
-                let mut ok = 0usize;
-                let mut total = 0usize;
-
-                for b in &self.bonds {
-                    let j = if b.atom_0 == i {
-                        b.atom_1
-                    } else if b.atom_1 == i {
-                        b.atom_0
-                    } else {
-                        continue;
-                    };
-                    total += 1;
-
-                    let expected = estimate_bond_length(
-                        self.atoms[i].element,
-                        self.atoms[j].element,
-                        b.bond_type,
-                    );
-                    let actual = (self.atoms[i].posit - self.atoms[j].posit).magnitude();
-
-                    if actual >= expected * LO && actual <= expected * HI {
-                        ok += 1;
-                    }
-                }
-
-                // Anchored if isolated OR at least half its bonds look reasonable.
-                total == 0 || ok * 2 >= total
-            })
-            .collect();
-
-        // If nothing is anchored (e.g. a fresh molecule where every atom sits at
-        // the origin), there are no reference points for a partial BFS repair;
-        // do a full re-assignment instead.
-        let any_anchored = anchored.iter().any(|&a| a);
-        if !any_anchored {
-            self.assign_posits();
-            return;
-        }
-
-        // BFS from all anchored atoms.  Floating atoms (positioned = false) are
-        // re-placed using the same geometry logic as assign_posits; anchored atoms
-        // (positioned = true from the start) are never moved.
-        let mut positioned = anchored.clone();
-        let mut queue: VecDeque<usize> = (0..n).filter(|&i| anchored[i]).collect();
-
-        bfs_place_substituents(
-            &mut queue,
-            &mut self.atoms,
-            &mut positioned,
-            &self.bonds,
-            &self.adjacency_list,
-        );
 
         self.reset_posits();
     }
