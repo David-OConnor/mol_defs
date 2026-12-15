@@ -92,8 +92,8 @@ pub struct MolCharacterization {
     /// neutral compound. Higher logP generally means more hydrophobic/lipophilic.
     /// This version is internally calculated analytically in a way similar to XLogP.  (This is a common
     /// mehtod of calculating it, e.g. by SwissADME (among other methods), and PubChem.
-    pub log_p: f32,
-    // pub log_p_pubchem: Option<f32>, // todo: Remove this
+    /// LogP, as computed using quantum chemistry methods. (Faster, e.g. xTB)
+    pub log_p_qchem: Option<f32>,
     /// A measure related to the molecule’s polarizability and volume (often derived alongside logP
     /// in fragment methods like Wildman–Crippen). Higher MR usually means “bigger/more polarizable.”
     pub molar_refractivity: f32,
@@ -648,11 +648,6 @@ impl MolCharacterization {
         // Note: For this dataset, the negative penalty for Hetero atoms was also
         // reducing accuracy for the large complex A-8, so it is adjusted.
 
-        let calc_log_p = (0.13 * (num_carbon as f32)) + (0.10 * hal_ct) - (0.17 * rings_ct)
-            + (0.07 * hetero_ct)
-            + (0.01 * psa_topo)
-            + 0.92; // Intercept
-
         // MR Fix: Increased MW weight (0.10 -> 0.27)
         let mol_refractivity = (0.27 * (mol_weight_f64 as f32)) + (2.30 * rings_ct)
             - (2.74 * hal_ct)
@@ -723,8 +718,7 @@ impl MolCharacterization {
             //
             tpsa_ertl,
             psa_topo,
-            log_p: calc_log_p,
-            // log_p_pubchem: None,
+            log_p_qchem: None,
             molar_refractivity: mol_refractivity,
             num_valence_elecs,
             asa_labute,
