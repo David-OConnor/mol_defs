@@ -24,6 +24,8 @@
 //! The result is an unfolded starting structure. Construction is deterministic, and performs no
 //! folding or energy minimization.
 
+mod substitution;
+
 use std::{
     collections::{HashMap, HashSet},
     f64::consts::PI,
@@ -90,6 +92,7 @@ fn amber_name(aa: AminoAcid) -> io::Result<&'static str> {
 
     Ok(match aa {
         Arg => "ARG",
+        Cit => "CIR",
         // Plain HIS is absent from the Amber libraries; see the module docs.
         His => "HID",
         Lys => "LYS",

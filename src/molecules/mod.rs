@@ -920,6 +920,7 @@ pub const fn aa_color(aa: AminoAcid) -> (f32, f32, f32) {
         AminoAcid::Asn => (0.878, 0.4, 0.2),
         AminoAcid::Gln => (0.784, 0.502, 0.2),
         AminoAcid::Cys => (0.239, 1.0, 0.),
+        AminoAcid::Cit => (0.28, 0.76, 0.83),
         AminoAcid::Sec => (0.561, 0.251, 0.831),
         AminoAcid::Gly => (0.749, 0.651, 0.651),
         AminoAcid::Pro => (0.74, 0.6, 0.4),

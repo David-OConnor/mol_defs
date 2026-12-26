@@ -110,9 +110,10 @@ impl Display for Strands {
 }
 
 /// Returns an arbitrary nucleotide combination that codes for the AA in question.
-fn _nts_from_aa(aa: AminoAcid) -> [Nucleotide; 3] {
+fn _nts_from_aa(aa: AminoAcid) -> Option<[Nucleotide; 3]> {
     use AminoAcid::*;
-    match aa {
+    Some(match aa {
+        Cit => return None,
         Arg => [A, G, G],
         His => [C, A, C],
         Lys => [A, A, G],
@@ -134,7 +135,7 @@ fn _nts_from_aa(aa: AminoAcid) -> [Nucleotide; 3] {
         Phe => [T, T, C],
         Tyr => [T, A, C],
         Trp => [T, G, G],
-    }
+    })
 }
 
 /// Represents a nucleic acid as a collection of atoms and bonds. Omits mol-generic fields.
