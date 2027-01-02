@@ -1130,11 +1130,21 @@ pub fn bonds_avail(i_atom: usize, mol: &MoleculeCommon, el: Element) -> usize {
         return (isize::from(valence) - order).max(0) as usize;
     }
 
+    let charge = isize::from(mol.atoms[i_atom].formal_charge.unwrap_or(0));
     let valence: isize = match el {
+        Carbon | Silicon if charge != 0 => 4 - charge.abs(),
+        Nitrogen => 3 + charge,
+        Boron => 3 - charge,
+        Oxygen => 2 + charge,
+        Fluorine | Chlorine | Bromine | Iodine if charge < 0 => 0,
+        Phosphorus if charge == 1 => 4,
+        Sulfur | Selenium | Tellurium if charge != 0 => [2, 4, 6]
+            .map(|v| v + charge)
+            .into_iter()
+            .find(|v| *v >= order)
+            .unwrap_or(order),
         Hydrogen => 1,
         Carbon | Silicon => 4,
-        Nitrogen | Boron => 3,
-        Oxygen => 2,
         Fluorine | Chlorine | Bromine | Iodine => 1,
         // S and P routinely exceed their base valence (sulfoxides, sulfones, phosphates), so step
         // up to the next state that accommodates the bonds already present.

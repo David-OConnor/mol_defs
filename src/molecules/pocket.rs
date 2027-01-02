@@ -8,8 +8,8 @@ use std::{
 };
 
 use bincode::{
-    BorrowDecode, Decode, Encode,
-    de::{BorrowDecoder, Decoder},
+    Decode, Encode,
+    de::Decoder,
     enc::Encoder,
     error::{DecodeError, EncodeError},
 };
@@ -136,26 +136,7 @@ impl MolGeneric for Pocket {
     }
 }
 
-#[cfg(feature = "render")]
-impl<'de, Context> BorrowDecode<'de, Context> for Pocket {
-    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
-        decoder: &mut D,
-    ) -> Result<Self, DecodeError> {
-        let mesh_orientation = <Quaternion as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let mesh_pivot = <Vec3F32 as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let surface_mesh = <Mesh as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let volume = <PocketVolume as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-
-        Ok(Self {
-            common: MoleculeCommon::default(),
-            mesh_orientation,
-            mesh_pivot,
-            surface_mesh,
-            volume,
-            mesh_i_rel: 0,
-        })
-    }
-}
+bincode::impl_borrow_decode!(Pocket);
 
 impl Pocket {
     /// Create a pocket from a protein. Uses a simple distance-based approach.
@@ -448,9 +429,7 @@ impl PocketGrid {
 /// in a protein.
 ///
 /// We use meshes for visualization, but not membership determination, and we don't serialize these.
-/// todo: Manual encode/decode, without serializing the meshes. Generate the mesh from the primary representation
-/// the first time we display it in the UI.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Encode, Decode)]
 pub struct PocketVolume {
     // todo: You likely won't keep both spheres and voxels.
     // Spheres are likely more accurate, while voxels are faster for checking for overlap.
@@ -460,61 +439,6 @@ pub struct PocketVolume {
     /// Cell size is chosen when building from the pocket.
     pub cell_size: f32,
     pub grid: HashMap<(i32, i32, i32), Vec<u32>>,
-    //
-    // /// Visualization cache only (not serialized))
-    // pub mesh: Option<Mesh>,
-}
-
-// Manual bincode impl to skip Mesh
-impl Encode for PocketVolume {
-    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        self.spheres.encode(encoder)?;
-        self.cell_size.encode(encoder)?;
-        self.grid.encode(encoder)?;
-        Ok(())
-    }
-}
-
-// Owned decode
-impl<Context> Decode<Context> for PocketVolume {
-    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
-        let spheres = Vec::<Sphere>::decode(decoder)?;
-        let voxel_grid = PocketGrid::decode(decoder)?;
-        let cell_size = f32::decode(decoder)?;
-        let grid = HashMap::<(i32, i32, i32), Vec<u32>>::decode(decoder)?;
-
-        Ok(Self {
-            spheres,
-            voxel_grid,
-            cell_size,
-            grid,
-            // mesh: None,
-        })
-    }
-}
-
-// Borrow decode (required because your parent type derives Decode and bincode will try to
-// generate BorrowDecode in many cases)
-impl<'de, Context> BorrowDecode<'de, Context> for PocketVolume {
-    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
-        decoder: &mut D,
-    ) -> Result<Self, DecodeError> {
-        let spheres = <Vec<Sphere> as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let voxel_grid = <PocketGrid as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let cell_size = <f32 as BorrowDecode<'de, Context>>::borrow_decode(decoder)?;
-        let grid =
-            <HashMap<(i32, i32, i32), Vec<u32>> as BorrowDecode<'de, Context>>::borrow_decode(
-                decoder,
-            )?;
-
-        Ok(Self {
-            spheres,
-            voxel_grid,
-            cell_size,
-            grid,
-            // mesh: None,
-        })
-    }
 }
 
 impl PocketVolume {

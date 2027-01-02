@@ -74,6 +74,7 @@ const H_BOND_AT_N1_N3_DIV2: f64 = 2.85 / 2.;
 const H_BOND_CG_N3_N1_DIV2: f64 = 2.83 / 2.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum NucleicAcidType {
     #[default]
     Dna,
@@ -92,6 +93,7 @@ impl Display for NucleicAcidType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Strands {
     Single,
     #[default]

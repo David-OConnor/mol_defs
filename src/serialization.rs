@@ -75,7 +75,10 @@ impl Atom {
         res.push(atom_type_bytes.len() as u8);
         res.extend_from_slice(atom_type_bytes);
 
-        if let Some(valence) = self.explicit_valence {
+        if let Some(q) = self.formal_charge {
+            res.push(self.explicit_valence.unwrap_or(u8::MAX));
+            res.push(q as u8);
+        } else if let Some(valence) = self.explicit_valence {
             res.push(valence);
         }
 
@@ -113,7 +116,8 @@ impl Atom {
             posit: posit.into(),
             element,
             type_in_res_general,
-            explicit_valence: bytes.get(i + type_len).copied(),
+            explicit_valence: bytes.get(i + type_len).copied().filter(|v| *v != u8::MAX),
+            formal_charge: bytes.get(i + type_len + 1).map(|&q| q as i8),
             ..Default::default()
         })
     }

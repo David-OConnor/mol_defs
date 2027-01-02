@@ -25,6 +25,7 @@ pub const SOLVENT_RAD: f32 = 1.4; // water probe
 
 /// For  molecule-wrapping meshes. E.g. SAS around a protein, pockets etc.
 #[derive(Clone, Copy, Debug, PartialEq, Default, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MeshColoring {
     #[default]
     Solid, // todo: Wrap the color?

@@ -16,10 +16,7 @@ use bio_apis::{
     rcsb::{FilesAvailable, PdbDataResults},
 };
 use bio_files::{BackboneSS, DensityMap, ExperimentalMethod, MmCif, ResidueType, create_bonds};
-use dynamics::{
-    params::amber::{ProtFfChargeMapSet, prepare_peptide_mmcif},
-    populate_hydrogens_dihedrals,
-};
+use dynamics::params::amber::{ProtFfChargeMapSet, prepare_peptide, prepare_peptide_mmcif};
 use na_seq::{AminoAcid, Element};
 
 use crate::{
@@ -519,12 +516,22 @@ impl MoleculePeptide {
 
         println!("Populating Hydrogens and dihedral angles...");
         let start = Instant::now();
-        // Note: These don't change here, but htis function populates them anyway, so why not.
-        let dihedrals =
-            populate_hydrogens_dihedrals(&mut atoms_gen, &mut res_gen, &mut chains_gen, ff_map, ph)
-                .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.descrip))?;
-
-        let bonds_gen = create_bonds(&atoms_gen);
+        let mut bonds_gen = self
+            .common
+            .bonds
+            .iter()
+            .filter(|b| non_h_sns.contains(&b.atom_0_sn) && non_h_sns.contains(&b.atom_1_sn))
+            .map(|b| b.to_generic())
+            .collect();
+        let dihedrals = prepare_peptide(
+            &mut atoms_gen,
+            &mut bonds_gen,
+            &mut res_gen,
+            &mut chains_gen,
+            ff_map,
+            ph,
+        )
+        .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.descrip))?;
 
         let (atoms, bonds, residues, chains) = molecules::init_bonds_chains_res(
             &atoms_gen,

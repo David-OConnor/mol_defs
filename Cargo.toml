@@ -19,6 +19,7 @@ exclude = [".gitignore"]
 
 
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 # todo: Try to cut down on these dependencies; most notably dynamics.
 # todo: This may take reorganization.
 lin_alg = { version = "1.4.3", features = ["encode"] }
@@ -38,19 +39,21 @@ mcubes = "0.1.7"
 
 # Only for handing meshes to a render engine. A consumer that just needs the data structures
 # (e.g. ML inference) shouldn't have to pull in a GPU stack.
-graphics = { version = "0.6.9", features = ["app_utils"], optional = true }
+graphics = { version = "0.6.9", optional = true }
 
 # We use these when developing locally to reduce friction.
 [patch.crates-io]
 #graphics = { path = "../../graphics" }
-#lin_alg = { path = "../../lin_alg" }
+lin_alg = { path = "../../lin_alg" }
 na_seq = { path = "../na_seq" }
 #bio_apis = { path = "../bio_apis" }
 bio_files = { path = "../bio_files" }
 dynamics = { path = "../dynamics" }
+ewald = { path = "../ewald" }
 
 
 [features]
+serde = ["dep:serde", "lin_alg/serde"]
 default = []
 # Converting surface meshes into a form the render engine draws, and the mesh fields on `Pocket`
 # which cache them.

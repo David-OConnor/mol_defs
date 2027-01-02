@@ -224,6 +224,22 @@ impl MoleculeSmallTopology {
         Ok(index)
     }
 
+    /// Move a conformer to its new index, preserving the order of the others.
+    pub fn move_conformer(&mut self, from: usize, to: usize) -> io::Result<()> {
+        let poses = self
+            .conformers
+            .get_mut(from.min(to)..=from.max(to))
+            .ok_or_else(|| invalid_conformer("Unknown conformer"))?;
+
+        if from < to {
+            poses.rotate_left(1);
+        } else if from > to {
+            poses.rotate_right(1);
+        }
+
+        Ok(())
+    }
+
     pub fn remove_conformer(&mut self, index: usize) -> io::Result<()> {
         if index >= self.conformers.len() {
             return Err(invalid_conformer("Unknown conformer"));
@@ -1321,7 +1337,19 @@ impl MoleculeSmall {
                 .map(|(_, parameters)| parameters.clone()),
             ..Default::default()
         };
-        let options = ParameterizationOptions::local_only();
+        let mut options = ParameterizationOptions::local_only();
+        if self
+            .common
+            .metadata
+            .contains_key("atom.dprop.PartialCharge")
+            && input
+                .atoms
+                .iter()
+                .all(|a| a.partial_charge.is_some_and(f32::is_finite))
+        {
+            options.charge_policy = dynamics::params::ChargePolicy::Supplied;
+        }
+
         let (names, charges, parameters) = if skip_parameters {
             let typed = set.assign_atom_types(&input, &options)?;
             (

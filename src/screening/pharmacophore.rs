@@ -304,6 +304,7 @@ impl From<PharmacophoreTypeGeneric> for PharmacophoreFeatType {
 
 /// A simple harmonic oscillator representing the pharmacophore.
 #[derive(Clone, Debug, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Oscillator {
     pub k_b: f32,
     pub max_displacement: f32,
@@ -311,6 +312,7 @@ pub struct Oscillator {
 }
 
 #[derive(Clone, Debug, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Motion {
     Oscillator(Oscillator),
     /// A, C; one or more overlapping gaussians.
@@ -610,19 +612,20 @@ impl Pharmacophore {
             i += 9;
         }
 
-        // pocket
-        let pocket = if bytes[i] == 0 {
-            // i += 1;
-            None
-        } else {
-            i += 1;
-            let pocket_len = parse_le!(bytes, u32, i..i + 4) as usize;
-            // i += 4;
+        let pocket = bytes.get(i..).and_then(|tail| {
+            let [1, a, b, c, d, data @ ..] = tail else {
+                return None;
+            };
 
-            bincode::decode_from_slice::<Pocket, _>(&bytes[i..i + pocket_len], config::standard())
-                .ok()
-                .map(|(pocket, _)| pocket)
-        };
+            let len = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+            let (pocket, used) = bincode::decode_from_slice::<Pocket, _>(
+                data.get(..len)?,
+                config::standard().with_limit::<{ 256 << 20 }>(),
+            )
+            .ok()?;
+
+            (used == len).then_some(pocket)
+        });
 
         Self {
             name,

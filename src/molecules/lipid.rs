@@ -72,6 +72,7 @@ const DIST_ACROSS_MEMBRANE: f64 = 38.; // 36-39Å phosphate-to-phosphate
 const PHOSPHATE_I: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default, Encode, Decode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LipidShape {
     Free,
     #[default]

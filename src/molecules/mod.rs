@@ -77,6 +77,7 @@ pub trait MolGeneric {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MolType {
     Peptide,
     Ligand,
@@ -778,6 +779,7 @@ pub struct Atom<E = Element> {
     pub element: E,
     /// Explicit valence from the input structure.
     pub explicit_valence: Option<u8>,
+    pub formal_charge: Option<i8>,
     /// e.g. "HA", "C", "N", "HB3" etc.
     pub type_in_res: Option<AtomTypeInRes>,
     /// There are too many variants of this (with different numbers) to use an enum effectively
@@ -809,6 +811,7 @@ impl<E> Atom<E> {
             serial_number: self.serial_number,
             posit: self.posit,
             explicit_valence: self.explicit_valence,
+            formal_charge: self.formal_charge,
             type_in_res: self.type_in_res,
             type_in_res_general: self.type_in_res_general,
             force_field_type: self.force_field_type,
@@ -846,6 +849,7 @@ impl Atom {
             posit: self.posit,
             element: self.element,
             explicit_valence: self.explicit_valence,
+            formal_charge: self.formal_charge,
             partial_charge: self.partial_charge,
             force_field_type: self.force_field_type.clone(),
             hetero: self.hetero,
@@ -865,6 +869,7 @@ impl From<&AtomGeneric> for Atom {
             posit: atom.posit,
             element: atom.element,
             explicit_valence: atom.explicit_valence,
+            formal_charge: atom.formal_charge,
             type_in_res: atom.type_in_res.clone(),
             type_in_res_general: atom.type_in_res_general.clone(),
             role,
@@ -1180,6 +1185,7 @@ impl Display for MolIdentType {
 
 /// For small organic molecules.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Decode, Encode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MolIdent {
     /// Known as CID.
     PubChem(u32),
@@ -1296,6 +1302,7 @@ impl Display for PeptideIdentType {
 
 /// For polypeptides, e.g. proteins.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Decode, Encode)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PeptideIdent {
     /// Always 12 chars
     Rcsb(String),
